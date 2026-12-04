@@ -6,6 +6,7 @@ and registered for this process only, so the interface looks the same on every
 machine, with or without the fonts installed.
 """
 
+from functools import cache
 from pathlib import Path
 
 from PySide6.QtGui import QFont, QFontDatabase
@@ -63,3 +64,26 @@ def apply_fonts(app: QApplication) -> tuple[QFont, list[str]]:
     mono.setStyleHint(QFont.StyleHint.Monospace)  # fallback stays fixed-width
 
     return mono, problems
+
+
+@cache
+def plot_font_family() -> str:
+    """The font family of the result plots (Matplotlib): Iosevka Aile, as the
+    rest of the interface.
+
+    Matplotlib does not see the fonts registered with Qt: the same files are
+    registered with its font manager, once per process. Falls back to
+    Matplotlib's "sans-serif" if no file can be read.
+    """
+    from matplotlib import font_manager
+
+    family = "sans-serif"
+    for name in UI_FONT_FILES:
+        path = FONT_DIR / name
+        try:
+            font_manager.fontManager.addfont(str(path))
+        except (OSError, RuntimeError, ValueError):
+            continue
+        # The family name is read from the file, as for Qt.
+        family = font_manager.FontProperties(fname=str(path)).get_name()
+    return family

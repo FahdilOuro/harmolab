@@ -15,6 +15,7 @@ The checks are algebraic (they hold for any I), so a random, well-conditioned
 complex matrix stands in for Z: no impedance assembly needed.
 """
 
+import os
 import warnings
 
 import numpy as np
@@ -161,7 +162,8 @@ def test_warning_names_the_port_and_points_at_the_caller():
     # ResourceWarning of an earlier test, emitted when the garbage collector
     # runs here) can come first. Only the GapSourceWarning is checked.
     gap_warnings = [w for w in record if issubclass(w.category, GapSourceWarning)]
-    assert gap_warnings[0].filename == __file__
+    # normcase: the drive letter may differ in case (d: and D:) on Windows.
+    assert os.path.normcase(gap_warnings[0].filename) == os.path.normcase(__file__)
 
 
 def test_no_warning_when_the_gap_spans_the_conductor(m):

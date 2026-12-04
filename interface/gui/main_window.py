@@ -199,6 +199,9 @@ class MainWindow(QMainWindow):
         # in place of the 3-D view: both are pages of one stacked widget.
         self.figure = Figure()
         self.canvas = FigureCanvasQTAgg(self.figure)
+        # The layout of a plot depends on its size (margins in points, the
+        # figures beside or below the plot): drawn again when it changes.
+        self.canvas.mpl_connect("resize_event", lambda event: self._on_plot_resized())
         self.central = QStackedWidget()
         self.central.addWidget(self.plotter.interactor)
         self.central.addWidget(self.canvas)
@@ -772,15 +775,30 @@ class MainWindow(QMainWindow):
             self._update_actions()
             return
         self.run = run
-        for port in run.ports:
-            self.log(tr("Port '{name}': Z_in = {z}, S11 = {s11} dB, P_in = {power} W").format(
-                name=port.name, z=format_complex(port.impedance, "Ω"),
-                s11=format_number(port.s11_db, 4), power=format_number(port.power, 4)))
+        self._log_port_results(run)
         # Select the first result: it is shown at once (the surface current).
         views = available_views(run) if self._result_fits_mesh() else []
         self._update_tree(select=(RESULT, views[0].key) if views else (RUN, None))
         self._update_actions()
         self.statusBar().showMessage(tr("Run {run} completed").format(run=run.id))
+
+    def _log_port_results(self, run) -> None:
+        """One line per port; P_rad and the efficiency P_rad / P_in follow P_in
+        on that line for one port, on a total line for several."""
+        radiation = ""
+        if run.far_field and run.accepted_power > 0:
+            p_rad = run.far_field["radiated_power"]
+            radiation = tr("P_rad = {power} W, efficiency = {efficiency} %").format(
+                power=format_number(p_rad, 4),
+                efficiency=format_number(100 * p_rad / run.accepted_power, 4))
+        for port in run.ports:
+            line = tr("Port '{name}': Z_in = {z}, S11 = {s11} dB, P_in = {power} W").format(
+                name=port.name, z=format_complex(port.impedance, "Ω"),
+                s11=format_number(port.s11_db, 4), power=format_number(port.power, 4))
+            self.log(f"{line}, {radiation}" if radiation and len(run.ports) == 1 else line)
+        if radiation and len(run.ports) > 1:
+            self.log(tr("All ports: P_in = {power} W").format(
+                power=format_number(run.accepted_power, 4)) + f", {radiation}")
 
     def _result_fits_mesh(self) -> bool:
         """True if the shown result was computed on the mesh now displayed."""
@@ -1232,6 +1250,11 @@ class MainWindow(QMainWindow):
             self.plotter.camera_position = camera
         else:
             set_standard_view(self.plotter, DEFAULT_VIEW)  # a new mesh: the default view
+
+    def _on_plot_resized(self):
+        view = self._shown_view()
+        if view is not None and view.kind == "plot" and self.central.currentWidget() is self.canvas:
+            self._draw_plot(self.figure, view, self.view3d_theme)
 
     def _draw_plot(self, figure, view, colours, factor=1.0):
         """Draw a result of kind "plot" into a Matplotlib `figure`."""

@@ -15,6 +15,7 @@ pytest.importorskip("PySide6.QtWidgets")
 pytest.importorskip("pyvistaqt")
 pytest.importorskip("gmsh")
 
+from matplotlib.text import Text  # noqa: E402
 from PySide6.QtCore import QEventLoop  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialogButtonBox  # noqa: E402
 
@@ -172,6 +173,11 @@ def test_run_and_show_the_result(app, window):
     assert rows["Maximum"].endswith("A/m") and rows["Location of the maximum"].endswith("mm")
     assert any("Z_in" in message for _, level, message in window._log_entries
                if level == "solver")
+    # The port line: P_in, then P_rad and the efficiency (one port).
+    port_line = [message for _, _, message in window._log_entries
+                 if message.startswith("Port 'feed'")][-1]
+    assert "P_in = " in port_line and ", P_rad = " in port_line
+    assert port_line.endswith(" %")
 
     window._select(("run", None))                     # the run: values, view unchanged
     rows = properties(window)
@@ -454,15 +460,23 @@ def test_far_field_results(app, window, tmp_path):
     assert window.show_result("polar_cuts")
     assert window.central.currentWidget() is window.canvas
     assert not window.view_toolbar.isEnabled()                         # no camera on a plot
-    assert len(window.figure.axes) == 1 and window.figure.axes[0].name == "polar"
+    polar, figures = window.figure.axes                                 # the plot, its figures
+    assert polar.name == "polar" and not figures.axison
+    # Every text in the font of the interface (not Matplotlib's DejaVu Sans),
+    # with the typographic minus sign.
+    window.figure.canvas.draw()
+    texts = [t for t in window.figure.findobj(Text) if t.get_text() and t.get_visible()]
+    assert {t.get_fontname() for t in texts} == {"Iosevka Aile"}
+    angle_labels = [t.get_text() for t in polar.xaxis.get_ticklabels()]
+    assert "−30°" in angle_labels and not any("-" in label for label in angle_labels)
     assert properties(window)["Cut"] == "φ = 0° (xz plane)"
     window.result_controls["cut"].setCurrentIndex(window.result_controls["cut"].findData("phi=90"))
     rows = properties(window)
     assert rows["Cut"] == "φ = 90° (yz plane)"
-    width = float(rows["Angular width (-3 dB)"].rstrip("°"))
+    width = float(rows["Angular width (−3 dB)"].rstrip("°"))
     assert 75 < width < 82                                               # half-wave: 78°
     window.result_controls["components"].setChecked(True)
-    assert len(window.figure.axes[0].lines) == 3
+    assert len(window.figure.axes[0].lines) == 4                       # 3 curves, the peak
     for suffix in (".png", ".svg", ".pdf"):
         assert window.export_image(tmp_path / f"cut{suffix}", scale=2).stat().st_size > 0
     assert window.copy_image()

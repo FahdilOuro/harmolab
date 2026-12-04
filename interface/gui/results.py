@@ -27,7 +27,8 @@ from typing import Callable
 import numpy as np
 
 from interface.core.simulation import CURRENT_FILENAME, FAR_FIELD_FILENAME
-from interface.core.units import format_number
+from interface.core.units import format_frequency, format_number
+from interface.gui.fonts import plot_font_family
 from interface.gui.i18n import tr
 from interface.gui.mesh_view import COLORMAPS, DEFAULT_COLORMAP, colormap, to_polydata
 
@@ -444,58 +445,171 @@ class PolarCutsView(ResultView):
             (tr("Cut"), tr(CUT_LABELS[values["cut"]])),
             (tr("Main lobe"), tr("{value} at {angle}°").format(
                 value=_db(peak), angle=format_number(_signed_angle(angle, values["cut"]), 4))),
-            (tr("Angular width (-3 dB)"), f"{format_number(width, 4)}°" if width else "—"),
+            (tr("Angular width (−3 dB)"), f"{format_number(width, 4)}°" if width else "—"),
         ] + _far_field_rows(ctx)
 
     def plot(self, figure, ctx, values):
-        colours = ctx.colours
-        db = values["scale"] == "db"
+        """The cut on polar axes, under a title, with the figures of its main
+        lobe beside it (below it on a tall figure); every text in the font of
+        the interface (Iosevka Aile), sizes in points."""
+        from matplotlib.colors import to_rgba
+        from matplotlib.ticker import MaxNLocator
+        from matplotlib.transforms import offset_copy
+
+        family = plot_font_family()
+        colours, factor = ctx.colours, ctx.factor
+        text, background = colours["text"], colours["plot_background"]
+        muted = to_rgba(text, 0.68)
+        cut, db = values["cut"], values["scale"] == "db"
+        theta_cut = cut != "theta=90"
+
         curves = self.curves(ctx, values)
-        shown, (low, high) = [], (0.0, 1.0)
-        if db:
-            top = max(float(np.nanmax(c[2])) for c in curves)
-            floor_values = dict(values)
+        if db:   # one floor for every curve: the dynamic range below the highest
+            top = max(float(np.nanmax(linear)) for _, _, linear in curves)
+            shown = []
             for name, angles, linear in curves:
-                data, (low, high) = to_display(np.append(linear, top), floor_values)
+                data, (low, high) = to_display(np.append(linear, top), values)
                 shown.append((name, angles, data[:-1]))
         else:
-            high = max(float(np.nanmax(c[2])) for c in curves) or 1.0
+            low, high = 0.0, max(float(np.nanmax(linear)) for _, _, linear in curves) or 1.0
             shown = curves
-        ax = figure.add_subplot(projection="polar")
-        figure.patch.set_facecolor(colours["plot_background"])
-        ax.set_facecolor(colours["plot_background"])
-        theta_cut = values["cut"] != "theta=90"
+
+        figure.patch.set_facecolor(background)
+        ax, info, wide = _polar_layout(figure, factor)
+
+        # Title block, from the top left corner of the figure.
+        corner = offset_copy(figure.transFigure, fig=figure, x=16 * factor, y=-14 * factor,
+                             units="points")
+        figure.text(0, 1, f"{tr(QUANTITIES[values['quantity']])} "
+                          f"{_greek(pattern_title(values, db))}",
+                    transform=corner, va="top", ha="left", color=text, family=family,
+                    fontsize=14 * factor, fontweight="bold")
+        corner = offset_copy(corner, fig=figure, y=-22 * factor, units="points")
+        axis = tr("angle θ from +z") if theta_cut else tr("angle φ from +x")
+        figure.text(0, 1, f"{tr(CUT_LABELS[cut])}  ·  {axis}", transform=corner, va="top",
+                    ha="left", color=muted, family=family, fontsize=10 * factor)
+
+        # The polar axes: theta cuts from +z clockwise (as CST), phi from +x.
+        ax.set_facecolor(background)
         ax.set_theta_zero_location("N" if theta_cut else "E")
         ax.set_theta_direction(-1 if theta_cut else 1)
-        styles = [("-", 2.2, colours["plot_lines"][0]), ("--", 1.6, colours["plot_lines"][1]),
+        styles = [("-", 2.0, colours["plot_lines"][0]), ("--", 1.6, colours["plot_lines"][1]),
                   (":", 1.8, colours["plot_lines"][2])]
         for (name, angles, data), (style, width, colour) in zip(shown, styles):
-            ax.plot(np.radians(angles), data, style, linewidth=width * ctx.factor, color=colour,
-                    label=f"{name} ({'dBi' if db else tr('linear')})" if len(shown) > 1 else None)
-        ax.set_rlim(low, high + (1.0 if db else 0.05 * high))
+            ax.plot(np.radians(angles), data, style, linewidth=width * factor, color=colour,
+                    label=_greek(name), solid_joinstyle="round", zorder=3)
+        # The main lobe of the first curve, marked.
+        name, angles, data = shown[0]
+        peak_index = int(np.nanargmax(data))
+        ax.plot([np.radians(angles[peak_index])], [data[peak_index]], "o",
+                markersize=6 * factor, color=colours["plot_lines"][0],
+                markeredgecolor=background, markeredgewidth=1.5 * factor, zorder=4)
+        span = high - low
+        ax.set_rlim(low, high + 0.03 * span)
+
         ticks = np.arange(0, 360, 30)
-        ax.set_thetagrids(ticks, [f"{_signed_angle(t, values['cut']):g}°" for t in ticks])
-        text = colours["text"]
-        ax.tick_params(colors=text, labelsize=10 * ctx.factor)
-        ax.grid(color=colours["plot_grid"], linewidth=0.8 * ctx.factor)
+        ax.set_thetagrids(ticks, [_minus(f"{_signed_angle(t, cut):g}°") for t in ticks],
+                          family=family, fontsize=9.5 * factor, color=text)
+        if db:
+            step = 5.0 if span <= 20 else 10.0 if span <= 60 else 20.0
+            radii = np.arange(math.ceil(low / step) * step, high + 1e-9, step)
+            labels = [_minus(f"{r:g}") for r in radii]
+        else:
+            radii = MaxNLocator(4).tick_values(0.0, high)
+            radii = radii[(radii > 0) & (radii <= high)]
+            labels = [_minus(f"{r:.3g}") for r in radii]
+        # The radius labels are texts of their own: Matplotlib draws those of
+        # the axis under the curves, which hid them where a curve crosses.
+        ax.set_rgrids(radii, [""] * len(radii))
+        label_angle = np.radians(_quiet_angle(angles, data, high))
+        for radius, label in zip(radii, labels):
+            ax.text(label_angle, radius, label, ha="center", va="center", color=muted,
+                    family=family, fontsize=8.5 * factor, zorder=6,
+                    bbox={"boxstyle": "round,pad=0.2", "facecolor": background,
+                          "edgecolor": "none", "alpha": 0.9})
+        ax.tick_params(axis="x", pad=4 * factor)
+        ax.grid(color=colours["plot_grid"], linewidth=0.7 * factor)
         ax.spines["polar"].set_color(colours["plot_grid"])
-        figure.subplots_adjust(top=0.84, bottom=0.12)
-        axis = tr("angle θ from +z") if theta_cut else tr("angle φ from +x")
-        ax.set_title(f"{tr(QUANTITIES[values['quantity']])} {pattern_title(values, db)}\n"
-                     f"{tr(CUT_LABELS[values['cut']])}, {axis}",
-                     color=text, fontsize=12 * ctx.factor, pad=20 * ctx.factor)
+
+        # The figures of the main lobe: label (muted) over value.
         name, angles, linear = curves[0]
         peak, angle, width = main_lobe(angles, linear)
-        summary = tr("Main lobe {value} at {angle}°").format(
-            value=_db(peak), angle=format_number(_signed_angle(angle, values["cut"]), 4))
-        if width:
-            summary += tr(", -3 dB width {width}°").format(width=format_number(width, 4))
-        figure.text(0.5, 0.03, summary, ha="center", color=text, fontsize=10 * ctx.factor)
+        symbol = "θ" if theta_cut else "φ"
+        rows = [(tr("Main lobe"), _db(peak) if db else format_number(peak, 4)),
+                # Angles to the 0.5 deg step of the cut: 57°, 122.5° (not 57.00°).
+                (tr("Direction"), f"{symbol} = {round(_signed_angle(angle, cut), 1):g}°"),
+                (tr("Angular width (−3 dB)"), f"{format_number(width, 3)}°" if width else "—")]
+        if ctx.run.frequency:
+            rows.insert(0, (tr("Frequency"), format_frequency(ctx.run.frequency)))
+        info.set_axis_off()
+        row_height = 38 * factor
+        for i, (label, value) in enumerate(rows):
+            if wide:   # one column, centred on the height of the plot
+                anchor, dy = (0.0, 0.5), (len(rows) / 2 - i) * row_height
+            else:      # one row of columns
+                anchor, dy = (i / len(rows), 1.0), 0.0
+            info.annotate(label, anchor, xycoords="axes fraction", xytext=(0, dy),
+                          textcoords="offset points", va="top", ha="left", color=muted,
+                          family=family, fontsize=9 * factor)
+            info.annotate(_minus(value), anchor, xycoords="axes fraction", xytext=(0, dy - 14 * factor),
+                          textcoords="offset points", va="top", ha="left", color=text,
+                          family=family, fontsize=12 * factor, fontweight="bold")
         if len(shown) > 1:
-            legend = ax.legend(loc="upper right", bbox_to_anchor=(1.18, 1.12), frameon=False,
-                               fontsize=9 * ctx.factor)
+            legend = info.legend(*ax.get_legend_handles_labels(), loc="lower left",
+                                 ncols=1 if wide else len(shown), frameon=False,
+                                 prop={"family": family, "size": 9.5 * factor},
+                                 handlelength=2.6, borderaxespad=0)
             for item in legend.get_texts():
                 item.set_color(text)
+
+
+def _polar_layout(figure, factor):
+    """(polar axes, axes of the figures, wide): on a wide figure the figures
+    are beside the plot, on a tall one below it. The margins are in points
+    (title block, angle labels around the circle), so that the text keeps its
+    room at any size: the window draws the plot again when it is resized."""
+    width, height = figure.get_size_inches() * 72.0
+    wide = width >= 1.25 * height
+    head, pad = 60 * factor, 26 * factor
+
+    def fraction(points, total):
+        return min(points / total, 0.4)
+
+    top = 1 - fraction(head + pad, height)
+    if wide:
+        grid = figure.add_gridspec(1, 2, width_ratios=(2.4, 1.0), left=fraction(pad, width),
+                                   right=1 - fraction(16 * factor, width), top=top,
+                                   bottom=fraction(pad, height), wspace=0.1)
+        return (figure.add_subplot(grid[0, 0], projection="polar"),
+                figure.add_subplot(grid[0, 1]), True)
+    grid = figure.add_gridspec(2, 1, height_ratios=(4.0, 1.0), left=fraction(pad, width),
+                               right=1 - fraction(pad, width), top=top,
+                               bottom=fraction(12 * factor, height), hspace=0.22)
+    return (figure.add_subplot(grid[0, 0], projection="polar"),
+            figure.add_subplot(grid[1, 0]), False)
+
+
+def _quiet_angle(angles_deg, data, high) -> float:
+    """Where to write the radius labels: halfway between two angle grid lines,
+    where the curve stays lowest (the labels then sit clear of it)."""
+    angles = np.asarray(angles_deg, float) % 360
+    best, best_level = 15.0, math.inf
+    for candidate in np.arange(15.0, 360.0, 30.0):
+        near = np.abs((angles - candidate + 180) % 360 - 180) <= 12
+        level = float(np.nanmax(data[near])) if near.any() else high
+        if level < best_level - 1e-9:
+            best, best_level = candidate, level
+    return best
+
+
+def _minus(text: str) -> str:
+    """The typographic minus sign (U+2212) for the hyphen of negative numbers."""
+    return text.replace("-", "−")
+
+
+def _greek(name: str) -> str:
+    """D theta -> D θ: the plots, unlike the colour bars of VTK, have Greek letters."""
+    return name.replace(" theta", " θ").replace(" phi", " φ")
 
 
 def _signed_angle(angle_deg: float, cut: str) -> float:

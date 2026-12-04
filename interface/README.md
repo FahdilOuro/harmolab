@@ -52,7 +52,8 @@ interface/
 4. *Simulation > Run* (F5). The solver runs in another process: its messages appear in the
    console, the window stays usable, and *Simulation > Stop* (Shift+F5) ends the run.
 5. The results are under *Results* in the tree, as in CST's navigation tree: *Results > Run
-   <id>* gives Z_in, S11, P_in and the port current in *Properties*; under it, each result of
+   <id>* gives Z_in, S11, P_in and the port current in *Properties* (the console also prints, per
+   port, Z_in, S11 and P_in, then P_rad and the efficiency P_rad / P_in); under it, each result of
    the run (today *Surface current |J|*) is shown in the 3-D view while it is selected, its values
    in *Properties*, and its display settings in the **Result** tool bar, which appears above the
    view only then. Selecting the mesh, a port or the study shows the model again. The run is
@@ -80,7 +81,9 @@ towards +y). Two results show it:
 - *Far-field cuts (polar)*: one principal cut (φ = 0°, φ = 90° or θ = 90°) on polar axes,
   in place of the 3-D view (as CST's 1-D plots); θ cuts read from −180° to 180° with 0° at the
   top, the θ = 90° cut by φ with 0° on the right; the θ and φ components can be added. The
-  figure and *Properties* give the main lobe and its −3 dB width.
+  figure (frequency, main lobe, its direction and −3 dB width, beside the plot or below it on a
+  tall figure) and *Properties* give the main lobe. Its texts use the interface font (Iosevka
+  Aile, registered with Matplotlib by `gui/fonts.py`).
 
 Their *Properties*: P_rad, P_in, P_rad/P_in (100 % for a PEC antenna, up to the discretisation),
 the maximum directivity and its direction, the maximum gain and realized gain. *File > Export

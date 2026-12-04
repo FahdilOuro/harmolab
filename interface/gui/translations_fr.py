@@ -111,6 +111,9 @@ FRENCH = {
     "Run {run} completed": "Calcul {run} terminé",
     "Port '{name}': Z_in = {z}, S11 = {s11} dB, P_in = {power} W":
         "Port « {name} » : Z_in = {z}, S11 = {s11} dB, P_in = {power} W",
+    "P_rad = {power} W, efficiency = {efficiency} %":
+        "P_rad = {power} W, efficacité = {efficiency} %",
+    "All ports: P_in = {power} W": "Tous les ports : P_in = {power} W",
     "Image exported: {path}": "Image exportée : {path}",
     "Image of the view copied to the clipboard": "Image de la vue copiée dans le presse-papiers",
     "The solver cannot build the RWG edges of this mesh: {reason}":
@@ -237,10 +240,8 @@ FRENCH = {
     "Maximum realized gain": "Gain réalisé maximal",
     "Main lobe": "Lobe principal",
     "{value} at {angle}°": "{value} à {angle}°",
-    "Angular width (-3 dB)": "Ouverture (-3 dB)",
-    "Main lobe {value} at {angle}°": "Lobe principal {value} à {angle}°",
-    ", -3 dB width {width}°": ", ouverture à -3 dB {width}°",
-    "linear": "linéaire",
+    "Angular width (−3 dB)": "Ouverture (−3 dB)",
+    "Direction": "Direction",
     "angle θ from +z": "angle θ depuis +z",
     "angle φ from +x": "angle φ depuis +x",
 
