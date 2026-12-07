@@ -62,7 +62,7 @@ interface/
 
 **Results and their settings.** The tool bar of *Surface current |J|*: colour map (HarmoLab's
 blue-to-cyan by default, which has no orange so that the ports stay visible; Viridis, Turbo,
-Jet), linear scale (automatic or fixed range, in A/m) or dB (20 log10 |J|/max, with a dynamic
+Jet, Rainbow — the scale of the Plotly patterns of efield2), linear scale (automatic or fixed range, in A/m) or dB (20 log10 |J|/max, with a dynamic
 range), smooth shading (values averaged at the nodes, for figures), colour bar. The settings are
 remembered per kind of result (application preference) and exported images use them. Each kind
 of result is a `ResultView` of `gui/results.py`: its label, its settings described as data (the
@@ -78,9 +78,10 @@ towards +y). Two results show it:
   colour give the quantity — directivity (4πU/P_rad), gain (4πU/P_in, IEEE) or realized gain
   (4πU over the power available from Z0 sources, which also counts the mismatch); total, θ, φ,
   RHCP or LHCP component; dB with a dynamic range, or linear; size, opacity, the antenna or not.
-- *Far-field cuts (polar)*: one principal cut (φ = 0°, φ = 90° or θ = 90°) on polar axes,
+- *Far-field cuts (polar)*: the principal cuts ticked (φ = 0°, φ = 90°, θ = 90°; several on the
+  same axes, one colour per cut, φ = 0° and 90° by default) on polar axes,
   in place of the 3-D view (as CST's 1-D plots); θ cuts read from −180° to 180° with 0° at the
-  top, the θ = 90° cut by φ with 0° on the right; the θ and φ components can be added. The
+  top, the θ = 90° cut alone by φ with 0° on the right (with θ cuts: on their axes, by φ); the θ and φ components can be added. The
   figure (frequency, main lobe, its direction and −3 dB width, beside the plot or below it on a
   tall figure) and *Properties* give the main lobe. Its texts use the interface font (Iosevka
   Aile, registered with Matplotlib by `gui/fonts.py`).

@@ -48,6 +48,7 @@ FRENCH = {
     "Viridis": "Viridis",
     "Turbo": "Turbo",
     "Jet": "Jet",
+    "Rainbow": "Rainbow",
 
     # Themes (theme.py, THEMES)
     "Light": "Clair",
@@ -226,10 +227,9 @@ FRENCH = {
     "Size": "Taille",
     "Opacity": "Opacité",
     "Antenna": "Antenne",
-    "Cut": "Coupe",
-    "φ = 0° (xz plane)": "φ = 0° (plan xz)",
-    "φ = 90° (yz plane)": "φ = 90° (plan yz)",
-    "θ = 90° (xy plane)": "θ = 90° (plan xy)",
+    "φ = 0° (xz)": "φ = 0° (xz)",
+    "φ = 90° (yz)": "φ = 90° (yz)",
+    "θ = 90° (xy)": "θ = 90° (xy)",
     "Theta and phi": "θ et φ",
     "Radiated power P_rad": "Puissance rayonnée P_rad",
     "Accepted power P_in": "Puissance acceptée P_in",
@@ -244,6 +244,7 @@ FRENCH = {
     "Direction": "Direction",
     "angle θ from +z": "angle θ depuis +z",
     "angle φ from +x": "angle φ depuis +x",
+    "angle θ from +z; φ from +x on θ = 90°": "angle θ depuis +z ; φ depuis +x sur θ = 90°",
 
     # --- Port dialog ---------------------------------------------------------------------
     "Add port": "Ajouter un port",

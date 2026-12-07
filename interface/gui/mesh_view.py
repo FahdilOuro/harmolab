@@ -112,18 +112,33 @@ def _harmolab_colormap():
         "harmolab", ["#123F73", "#087FB5", "#12C5E7", "#E6FAFF"])
 
 
-# key -> label. "harmolab" is built here; the others are matplotlib's.
+# Plotly's "Rainbow" scale (plotly.colors.PLOTLY_SCALES), the colours of the
+# 3-D patterns of harmolab/efield/efield2.py: an image of the interface can be
+# compared with those of the notebooks. Matplotlib's "rainbow" is another map.
+_RAINBOW = ((0.0, "#96005A"), (0.125, "#0000C8"), (0.25, "#0019FF"), (0.375, "#0098FF"),
+            (0.5, "#2CFF96"), (0.625, "#97FF00"), (0.75, "#FFEA00"), (0.875, "#FF6F00"),
+            (1.0, "#FF0000"))
+
+
+def _rainbow_colormap():
+    from matplotlib.colors import LinearSegmentedColormap
+    return LinearSegmentedColormap.from_list("rainbow_plotly", list(_RAINBOW))
+
+
+# key -> label. "harmolab" and "rainbow" are built here; the others are matplotlib's.
 COLORMAPS = {
     "harmolab": "HarmoLab",          # navy to cyan, the colours of the logo
     "viridis": "Viridis",
     "turbo": "Turbo",
     "jet": "Jet",
+    "rainbow": "Rainbow",            # as the Plotly patterns of efield2
 }
 DEFAULT_COLORMAP = "harmolab"
+_BUILT_HERE = {"harmolab": _harmolab_colormap, "rainbow": _rainbow_colormap}
 
 
 def colormap(key: str):
     """What PyVista's `cmap` takes for the colour map `key` of COLORMAPS."""
     if key not in COLORMAPS:
         raise ValueError(f"Unknown colour map {key!r}; known: {', '.join(COLORMAPS)}")
-    return _harmolab_colormap() if key == "harmolab" else key
+    return _BUILT_HERE[key]() if key in _BUILT_HERE else key

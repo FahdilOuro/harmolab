@@ -380,8 +380,24 @@ class FarField3DView(ResultView):
         return values["colour_bar"]
 
 
-CUT_LABELS = {"phi=0": "φ = 0° (xz plane)", "phi=90": "φ = 90° (yz plane)",
-              "theta=90": "θ = 90° (xy plane)"}
+# The principal cuts, in the order of the tool bar: setting key -> (cut, label).
+CUT_SETTINGS = {"cut_phi0": ("phi=0", "φ = 0° (xz)"), "cut_phi90": ("phi=90", "φ = 90° (yz)"),
+                "cut_theta90": ("theta=90", "θ = 90° (xy)")}
+# Short names of the cuts, in the plots and the Properties panel (no words: no translation).
+CUT_NAMES = {"phi=0": "φ = 0°", "phi=90": "φ = 90°", "theta=90": "θ = 90°"}
+
+
+def selected_cuts(values) -> list[str]:
+    """The cuts ticked in `values`, in the order of CUT_SETTINGS (phi = 0 if none)."""
+    cuts = [cut for key, (cut, _) in CUT_SETTINGS.items() if values.get(key)]
+    return cuts or ["phi=0"]
+
+
+def _cut_toggle(key: str, label: str, default: bool) -> Toggle:
+    """A cut that can be added to the plot; the last one ticked cannot be removed."""
+    def enabled(values):
+        return not (values[key] and sum(bool(values[k]) for k in CUT_SETTINGS) == 1)
+    return Toggle(key, label, default, enabled=enabled)
 
 
 def main_lobe(angles_deg, linear):
@@ -411,48 +427,71 @@ def main_lobe(angles_deg, linear):
 
 
 @dataclass(frozen=True)
+class Curve:
+    """One curve of the polar plot: a component of the pattern on a cut."""
+    cut: str
+    component: str
+    name: str                  # D, D theta, ... (pattern_title without unit)
+    angles: np.ndarray         # degrees, over a full circle
+    linear: np.ndarray         # 4 pi U / P_reference
+
+
+@dataclass(frozen=True)
 class PolarCutsView(ResultView):
-    """A principal cut of the pattern on polar axes, as CST's far-field cuts."""
+    """Principal cuts of the pattern on polar axes, as CST's far-field cuts;
+    several cuts can be drawn together (the E and H planes, ...)."""
     key: str = "polar_cuts"
     label: str = "Far-field cuts (polar)"
     kind: str = "plot"
-    settings: tuple = (Choice("cut", "Cut", CUT_LABELS, "phi=0"),) + _far_field_settings(40.0) \
-        + (Toggle("components", "Theta and phi", False),)
+    settings: tuple = tuple(_cut_toggle(key, label, cut != "theta=90")
+                            for key, (cut, label) in CUT_SETTINGS.items()) \
+        + _far_field_settings(40.0) + (Toggle("components", "Theta and phi", False),)
 
     def available(self, run) -> bool:
         return run is not None and (run.path / FAR_FIELD_FILENAME).is_file()
 
-    def curves(self, ctx, values):
-        """[(label, angles in degrees, linear values)]: the component chosen,
-        and with "Theta and phi" the two linear components."""
+    def curves(self, ctx, values) -> list[Curve]:
+        """For each cut ticked: the component chosen, and with "Theta and phi"
+        the two linear components."""
         pattern = far_field_of(ctx.run)
         reference = reference_power(ctx.run, pattern, values["quantity"])
         components = [values["component"]]
         if values["components"]:
             components += [c for c in ("theta", "phi") if c != values["component"]]
         result = []
-        for component in components:
-            angles, intensity = pattern.cut_intensity(values["cut"], component)
-            result.append((pattern_title(dict(values, component=component), False),
-                           np.degrees(angles), 4 * np.pi * intensity / reference))
+        for cut in selected_cuts(values):
+            for component in components:
+                angles, intensity = pattern.cut_intensity(cut, component)
+                result.append(Curve(cut, component,
+                                    pattern_title(dict(values, component=component), False),
+                                    np.degrees(angles), 4 * np.pi * intensity / reference))
         return result
 
+    def lobes(self, ctx, values) -> list[tuple[str, float, float, float | None]]:
+        """(cut, maximum, its angle, -3 dB width) of the chosen component on each cut."""
+        return [(c.cut, *main_lobe(c.angles, c.linear)) for c in self.curves(ctx, values)
+                if c.component == values["component"]]
+
     def rows(self, ctx, point, values):
-        """The main lobe of the cut shown, then the powers and maxima."""
-        name, angles, linear = self.curves(ctx, values)[0]
-        peak, angle, width = main_lobe(angles, linear)
-        return [
-            (tr("Cut"), tr(CUT_LABELS[values["cut"]])),
-            (tr("Main lobe"), tr("{value} at {angle}°").format(
-                value=_db(peak), angle=format_number(_signed_angle(angle, values["cut"]), 4))),
-            (tr("Angular width (−3 dB)"), f"{format_number(width, 4)}°" if width else "—"),
-        ] + _far_field_rows(ctx)
+        """The main lobe of each cut shown, then the powers and maxima."""
+        rows = []
+        for cut, peak, angle, width in self.lobes(ctx, values):
+            name = CUT_NAMES[cut]
+            rows += [
+                (f"{tr('Main lobe')}, {name}", tr("{value} at {angle}°").format(
+                    value=_db(peak), angle=_angle_text(_signed_angle(angle, cut)))),
+                (f"{tr('Angular width (−3 dB)')}, {name}",
+                 f"{format_number(width, 3)}°" if width else "—"),
+            ]
+        return rows + _far_field_rows(ctx)
 
     def plot(self, figure, ctx, values):
-        """The cut on polar axes, under a title, with the figures of its main
-        lobe beside it (below it on a tall figure); every text in the font of
-        the interface (Iosevka Aile), sizes in points."""
+        """The cuts on polar axes, under a title, with the figures of their main
+        lobes beside them (below them on a tall figure); every text in the font
+        of the interface (Iosevka Aile), sizes in points. One colour per cut,
+        one line style per component."""
         from matplotlib.colors import to_rgba
+        from matplotlib.lines import Line2D
         from matplotlib.ticker import MaxNLocator
         from matplotlib.transforms import offset_copy
 
@@ -460,22 +499,34 @@ class PolarCutsView(ResultView):
         colours, factor = ctx.colours, ctx.factor
         text, background = colours["text"], colours["plot_background"]
         muted = to_rgba(text, 0.68)
-        cut, db = values["cut"], values["scale"] == "db"
-        theta_cut = cut != "theta=90"
+        db = values["scale"] == "db"
+        cuts = selected_cuts(values)
+        # Theta cuts: theta from +z, clockwise, -180 to 180 (as CST); the
+        # theta = 90 cut alone: phi from +x, anticlockwise. Mixed: the theta axes.
+        theta_axes = cuts != ["theta=90"]
 
         curves = self.curves(ctx, values)
         if db:   # one floor for every curve: the dynamic range below the highest
-            top = max(float(np.nanmax(linear)) for _, _, linear in curves)
+            top = max(float(np.nanmax(c.linear)) for c in curves)
             shown = []
-            for name, angles, linear in curves:
-                data, (low, high) = to_display(np.append(linear, top), values)
-                shown.append((name, angles, data[:-1]))
+            for c in curves:
+                data, (low, high) = to_display(np.append(c.linear, top), values)
+                shown.append(data[:-1])
         else:
-            low, high = 0.0, max(float(np.nanmax(linear)) for _, _, linear in curves) or 1.0
-            shown = curves
+            low, high = 0.0, max(float(np.nanmax(c.linear)) for c in curves) or 1.0
+            shown = [c.linear for c in curves]
+        components = list(dict.fromkeys(c.component for c in curves))
+        line_styles = [("-", 2.0), ("--", 1.6), (":", 1.8)]
+        palette = colours["plot_lines"]
 
+        def colour_of(curve):   # by cut; by component when there is one cut
+            if len(cuts) > 1:
+                return palette[cuts.index(curve.cut) % len(palette)]
+            return palette[components.index(curve.component) % len(palette)]
+
+        lobes = self.lobes(ctx, values)
         figure.patch.set_facecolor(background)
-        ax, info, wide = _polar_layout(figure, factor)
+        ax, info, wide = _polar_layout(figure, factor, len(cuts), len(components) > 1)
 
         # Title block, from the top left corner of the figure.
         corner = offset_copy(figure.transFigure, fig=figure, x=16 * factor, y=-14 * factor,
@@ -485,30 +536,39 @@ class PolarCutsView(ResultView):
                     transform=corner, va="top", ha="left", color=text, family=family,
                     fontsize=14 * factor, fontweight="bold")
         corner = offset_copy(corner, fig=figure, y=-22 * factor, units="points")
-        axis = tr("angle θ from +z") if theta_cut else tr("angle φ from +x")
-        figure.text(0, 1, f"{tr(CUT_LABELS[cut])}  ·  {axis}", transform=corner, va="top",
-                    ha="left", color=muted, family=family, fontsize=10 * factor)
+        if not theta_axes:
+            axis = tr("angle φ from +x")
+        elif "theta=90" in cuts:
+            axis = tr("angle θ from +z; φ from +x on θ = 90°")
+        else:
+            axis = tr("angle θ from +z")
+        parts = [", ".join(CUT_NAMES[cut] for cut in cuts), axis]
+        if ctx.run.frequency:
+            parts.append(format_frequency(ctx.run.frequency))
+        figure.text(0, 1, "  ·  ".join(parts), transform=corner, va="top", ha="left",
+                    color=muted, family=family, fontsize=10 * factor)
 
-        # The polar axes: theta cuts from +z clockwise (as CST), phi from +x.
+        # The polar axes and the curves.
         ax.set_facecolor(background)
-        ax.set_theta_zero_location("N" if theta_cut else "E")
-        ax.set_theta_direction(-1 if theta_cut else 1)
-        styles = [("-", 2.0, colours["plot_lines"][0]), ("--", 1.6, colours["plot_lines"][1]),
-                  (":", 1.8, colours["plot_lines"][2])]
-        for (name, angles, data), (style, width, colour) in zip(shown, styles):
-            ax.plot(np.radians(angles), data, style, linewidth=width * factor, color=colour,
-                    label=_greek(name), solid_joinstyle="round", zorder=3)
-        # The main lobe of the first curve, marked.
-        name, angles, data = shown[0]
-        peak_index = int(np.nanargmax(data))
-        ax.plot([np.radians(angles[peak_index])], [data[peak_index]], "o",
-                markersize=6 * factor, color=colours["plot_lines"][0],
-                markeredgecolor=background, markeredgewidth=1.5 * factor, zorder=4)
+        ax.set_theta_zero_location("N" if theta_axes else "E")
+        ax.set_theta_direction(-1 if theta_axes else 1)
+        for curve, data in zip(curves, shown):
+            style, width = line_styles[components.index(curve.component) % len(line_styles)]
+            ax.plot(np.radians(curve.angles), data, style, linewidth=width * factor,
+                    color=colour_of(curve), solid_joinstyle="round", zorder=3)
+        # The main lobe of each cut, marked.
+        for curve, data in zip(curves, shown):
+            if curve.component == values["component"]:
+                peak_index = int(np.nanargmax(curve.linear))
+                ax.plot([np.radians(curve.angles[peak_index])], [data[peak_index]], "o",
+                        markersize=6 * factor, color=colour_of(curve),
+                        markeredgecolor=background, markeredgewidth=1.5 * factor, zorder=4)
         span = high - low
         ax.set_rlim(low, high + 0.03 * span)
 
         ticks = np.arange(0, 360, 30)
-        ax.set_thetagrids(ticks, [_minus(f"{_signed_angle(t, cut):g}°") for t in ticks],
+        axis_cut = "phi=0" if theta_axes else "theta=90"
+        ax.set_thetagrids(ticks, [f"{_angle_text(_signed_angle(t, axis_cut))}°" for t in ticks],
                           family=family, fontsize=9.5 * factor, color=text)
         if db:
             step = 5.0 if span <= 20 else 10.0 if span <= 60 else 20.0
@@ -521,7 +581,8 @@ class PolarCutsView(ResultView):
         # The radius labels are texts of their own: Matplotlib draws those of
         # the axis under the curves, which hid them where a curve crosses.
         ax.set_rgrids(radii, [""] * len(radii))
-        label_angle = np.radians(_quiet_angle(angles, data, high))
+        label_angle = np.radians(_quiet_angle([(c.angles, d) for c, d in zip(curves, shown)],
+                                              high))
         for radius, label in zip(radii, labels):
             ax.text(label_angle, radius, label, ha="center", va="center", color=muted,
                     family=family, fontsize=8.5 * factor, zorder=6,
@@ -531,43 +592,66 @@ class PolarCutsView(ResultView):
         ax.grid(color=colours["plot_grid"], linewidth=0.7 * factor)
         ax.spines["polar"].set_color(colours["plot_grid"])
 
-        # The figures of the main lobe: label (muted) over value.
-        name, angles, linear = curves[0]
-        peak, angle, width = main_lobe(angles, linear)
-        symbol = "θ" if theta_cut else "φ"
-        rows = [(tr("Main lobe"), _db(peak) if db else format_number(peak, 4)),
-                # Angles to the 0.5 deg step of the cut: 57°, 122.5° (not 57.00°).
-                (tr("Direction"), f"{symbol} = {round(_signed_angle(angle, cut), 1):g}°"),
-                (tr("Angular width (−3 dB)"), f"{format_number(width, 3)}°" if width else "—")]
-        if ctx.run.frequency:
-            rows.insert(0, (tr("Frequency"), format_frequency(ctx.run.frequency)))
+        # The figures of the main lobes: one column (row) per cut, in its colour.
         info.set_axis_off()
-        row_height = 38 * factor
-        for i, (label, value) in enumerate(rows):
-            if wide:   # one column, centred on the height of the plot
-                anchor, dy = (0.0, 0.5), (len(rows) / 2 - i) * row_height
-            else:      # one row of columns
-                anchor, dy = (i / len(rows), 1.0), 0.0
-            info.annotate(label, anchor, xycoords="axes fraction", xytext=(0, dy),
-                          textcoords="offset points", va="top", ha="left", color=muted,
-                          family=family, fontsize=9 * factor)
-            info.annotate(_minus(value), anchor, xycoords="axes fraction", xytext=(0, dy - 14 * factor),
-                          textcoords="offset points", va="top", ha="left", color=text,
-                          family=family, fontsize=12 * factor, fontweight="bold")
-        if len(shown) > 1:
-            legend = info.legend(*ax.get_legend_handles_labels(), loc="lower left",
-                                 ncols=1 if wide else len(shown), frameon=False,
+        headers = [tr("Main lobe"), tr("Direction"), tr("Angular width (−3 dB)")]
+        table = []
+        for cut, peak, angle, width in lobes:
+            symbol = "θ" if cut != "theta=90" else "φ"
+            table.append((CUT_NAMES[cut],
+                          colour_of(next(c for c in curves if c.cut == cut
+                                         and c.component == values["component"])),
+                          [_minus(_db(peak) if db else format_number(peak, 4)),
+                           f"{symbol} = {_angle_text(_signed_angle(angle, cut))}°",
+                           f"{format_number(width, 3)}°" if width else "—"]))
+        label_style = {"color": muted, "family": family, "fontsize": 9 * factor}
+        value_style = {"color": text, "family": family, "fontsize": 11.5 * factor,
+                       "fontweight": "bold"}
+
+        def put(x, dy, anchor_y, string, style):
+            info.annotate(string, (x, anchor_y), xycoords="axes fraction", xytext=(0, dy),
+                          textcoords="offset points", va="top", ha="left", **style)
+
+        if wide:   # a block per figure, the cuts side by side, centred on the height
+            block, header = 36 * factor, 20 * factor
+            y = (header + len(headers) * block) / 2
+            for j, (name, colour, _) in enumerate(table):
+                put(j / len(table), y, 0.5, name, dict(value_style, color=colour))
+            y -= header
+            for i, heading in enumerate(headers):
+                put(0.0, y, 0.5, heading, label_style)
+                for j, (_, _, figures) in enumerate(table):
+                    put(j / len(table), y - 14 * factor, 0.5, figures[i], value_style)
+                y -= block
+        else:      # a table: the cuts in rows, the figures in columns
+            columns = (0.0, 0.2, 0.47, 0.74)
+            for x, heading in zip(columns[1:], headers):
+                put(x, 0, 1.0, heading, label_style)
+            for i, (name, colour, figures) in enumerate(table):
+                dy = -(16 + 18 * i) * factor
+                put(columns[0], dy, 1.0, name, dict(value_style, color=colour))
+                for x, figure_text in zip(columns[1:], figures):
+                    put(x, dy, 1.0, figure_text, value_style)
+        if len(components) > 1:   # the line styles: which component is which
+            handles = [Line2D([], [], linestyle=line_styles[i % 3][0],
+                              linewidth=line_styles[i % 3][1] * factor,
+                              color=text if len(cuts) > 1 else palette[i % len(palette)])
+                       for i in range(len(components))]
+            names = [_greek(pattern_title(dict(values, component=c), False)) for c in components]
+            legend = info.legend(handles, names, loc="lower left",
+                                 ncols=1 if wide else len(components), frameon=False,
                                  prop={"family": family, "size": 9.5 * factor},
                                  handlelength=2.6, borderaxespad=0)
             for item in legend.get_texts():
                 item.set_color(text)
 
 
-def _polar_layout(figure, factor):
+def _polar_layout(figure, factor, n_cuts=1, legend=False):
     """(polar axes, axes of the figures, wide): on a wide figure the figures
-    are beside the plot, on a tall one below it. The margins are in points
-    (title block, angle labels around the circle), so that the text keeps its
-    room at any size: the window draws the plot again when it is resized."""
+    are beside the plot, on a tall one below it (as a table of n_cuts rows,
+    and a legend line). The margins are in points (title block, angle labels
+    around the circle), so that the text keeps its room at any size: the
+    window draws the plot again when it is resized."""
     width, height = figure.get_size_inches() * 72.0
     wide = width >= 1.25 * height
     head, pad = 60 * factor, 26 * factor
@@ -582,24 +666,35 @@ def _polar_layout(figure, factor):
                                    bottom=fraction(pad, height), wspace=0.1)
         return (figure.add_subplot(grid[0, 0], projection="polar"),
                 figure.add_subplot(grid[0, 1]), True)
-    grid = figure.add_gridspec(2, 1, height_ratios=(4.0, 1.0), left=fraction(pad, width),
-                               right=1 - fraction(pad, width), top=top,
-                               bottom=fraction(12 * factor, height), hspace=0.22)
+    table = (22 + 18 * n_cuts + (20 if legend else 0)) * factor      # points
+    bottom = fraction(12 * factor, height)
+    available = max((top - bottom) * height - table - pad, table)
+    grid = figure.add_gridspec(2, 1, height_ratios=(available, table), left=fraction(pad, width),
+                               right=1 - fraction(pad, width), top=top, bottom=bottom,
+                               hspace=pad / ((available + table) / 2))
     return (figure.add_subplot(grid[0, 0], projection="polar"),
             figure.add_subplot(grid[1, 0]), False)
 
 
-def _quiet_angle(angles_deg, data, high) -> float:
+def _quiet_angle(curves, high) -> float:
     """Where to write the radius labels: halfway between two angle grid lines,
-    where the curve stays lowest (the labels then sit clear of it)."""
-    angles = np.asarray(angles_deg, float) % 360
+    where the curves (angles in degrees, values shown) stay lowest (the labels
+    then sit clear of them)."""
     best, best_level = 15.0, math.inf
     for candidate in np.arange(15.0, 360.0, 30.0):
-        near = np.abs((angles - candidate + 180) % 360 - 180) <= 12
-        level = float(np.nanmax(data[near])) if near.any() else high
+        level = -math.inf
+        for angles, data in curves:
+            angles = np.asarray(angles, float) % 360
+            near = np.abs((angles - candidate + 180) % 360 - 180) <= 12
+            level = max(level, float(np.nanmax(data[near])) if near.any() else high)
         if level < best_level - 1e-9:
             best, best_level = candidate, level
     return best
+
+
+def _angle_text(angle_deg: float) -> str:
+    """An angle of a cut to its 0.5 deg step: 57, 122.5, −90 (not 57.00)."""
+    return _minus(f"{round(angle_deg, 1):g}")
 
 
 def _minus(text: str) -> str:

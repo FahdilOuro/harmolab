@@ -294,7 +294,7 @@ def test_result_toolbar_settings(app, window):
     assert window.result_settings["surface_current"]["colormap"] == "viridis"
     assert colormap("harmolab").name == "harmolab"
     with pytest.raises(ValueError):
-        colormap("rainbow")
+        colormap("hsv")
 
     # dB: the dynamic range applies, the fixed range does not.
     assert not controls["dynamic_range"].isEnabled() and controls["range"].isEnabled()
@@ -469,14 +469,22 @@ def test_far_field_results(app, window, tmp_path):
     assert {t.get_fontname() for t in texts} == {"Iosevka Aile"}
     angle_labels = [t.get_text() for t in polar.xaxis.get_ticklabels()]
     assert "−30°" in angle_labels and not any("-" in label for label in angle_labels)
-    assert properties(window)["Cut"] == "φ = 0° (xz plane)"
-    window.result_controls["cut"].setCurrentIndex(window.result_controls["cut"].findData("phi=90"))
+    # Default: the two vertical planes together, one main lobe each.
     rows = properties(window)
-    assert rows["Cut"] == "φ = 90° (yz plane)"
-    width = float(rows["Angular width (−3 dB)"].rstrip("°"))
+    assert {"Main lobe, φ = 0°", "Main lobe, φ = 90°"} <= set(rows)
+    assert len(polar.lines) == 4                                        # 2 curves, 2 peaks
+    width = float(rows["Angular width (−3 dB), φ = 90°"].rstrip("°"))
     assert 75 < width < 82                                               # half-wave: 78°
+    # The last cut ticked cannot be removed.
+    window.result_controls["cut_phi0"].setChecked(False)
+    assert not window.result_controls["cut_phi90"].isEnabled()
+    assert "Main lobe, φ = 0°" not in properties(window)
+    # A theta cut and the theta = 90 cut on the same axes (the angle of each cut).
+    window.result_controls["cut_theta90"].setChecked(True)
+    assert window.result_controls["cut_phi90"].isEnabled()
+    assert any("φ from +x on θ = 90°" in t.get_text() for t in window.figure.texts)
     window.result_controls["components"].setChecked(True)
-    assert len(window.figure.axes[0].lines) == 4                       # 3 curves, the peak
+    assert len(window.figure.axes[0].lines) == 8                       # 2 cuts x 3, 2 peaks
     for suffix in (".png", ".svg", ".pdf"):
         assert window.export_image(tmp_path / f"cut{suffix}", scale=2).stat().st_size > 0
     assert window.copy_image()
@@ -484,8 +492,24 @@ def test_far_field_results(app, window, tmp_path):
     window._select(("mesh", None))                                     # the model again
     assert window.central.currentWidget() is window.plotter.interactor
     assert window.view_toolbar.isEnabled()
-    window.set_result_setting("polar_cuts", "cut", "phi=0")
+    window.set_result_setting("polar_cuts", "cut_phi0", True)
+    window.set_result_setting("polar_cuts", "cut_theta90", False)
     window.set_result_setting("polar_cuts", "components", False)
+
+
+def test_rainbow_is_the_scale_of_the_plotly_patterns():
+    """The Rainbow map is Plotly's (efield2's 3-D patterns), not Matplotlib's."""
+    import numpy as np
+    from matplotlib.colors import to_rgb
+    from plotly.colors import PLOTLY_SCALES
+
+    from interface.gui.mesh_view import colormap
+
+    cmap = colormap("rainbow")
+    for position, colour in PLOTLY_SCALES["Rainbow"]:
+        expected = np.array([int(c) for c in colour[4:-1].split(",")]) / 255
+        np.testing.assert_allclose(cmap(float(position))[:3], expected, atol=0.02)  # 256 levels
+    assert to_rgb(cmap(1.0)) == (1.0, 0.0, 0.0)
 
 
 def test_main_lobe():
