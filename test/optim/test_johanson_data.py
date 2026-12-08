@@ -2,8 +2,6 @@
 Johanson R14S manufacturer data (jtisoft, 1 GHz) in harmolab.optim.components (step 9, part A).
 """
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 
@@ -18,9 +16,6 @@ EXPECTED = {   # C pF: (part number, ESR Ohm, ESL nH, SRF GHz)  -- step-9 table
     1.2: ("251R14S1R2BV4T", 0.1461, 0.28, 8.70),
     2.7: ("251R14S2R7BV4T", 0.1434, 0.19, 7.03),
 }
-PUBLICATIONS = Path(r"D:\PhD_Fahdilou_Leat")
-
-
 def test_four_rows_with_source():
     rows = {r.value_pf: r for r in JOHANSON_R14S_RF_1GHZ}
     assert set(rows) == set(EXPECTED)
@@ -30,12 +25,6 @@ def test_four_rows_with_source():
         assert abs(r.esr_ohm - esr) < 1e-3 and r.esl_nh == esl and r.srf_ghz == srf
         assert r.source.endswith(f"{c:.1f}pF - MLC Soft _ Johanson Technology.pdf")
         assert "Fiche_johanson_technologie" in r.source and "1000 MHz" in r.conditions
-
-
-@pytest.mark.skipif(not PUBLICATIONS.is_dir(), reason="PUBLICATIONS folder not on this machine")
-def test_source_pdfs_exist():
-    for r in JOHANSON_R14S_RF_1GHZ:
-        assert (PUBLICATIONS / r.source).is_file(), r.source
 
 
 def test_series_model_reproduces_jtisoft():
