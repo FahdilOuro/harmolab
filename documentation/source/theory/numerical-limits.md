@@ -153,7 +153,7 @@ must not depend on frequency:
   raise `MeshConsistencyError` otherwise, so a stale impedance file cannot be combined with a new mesh.
   Files written before the fingerprint existed pass silently.
 - **After a run**: `check_simulation_stability` (above), and the efficiency warning of `efield2` above
-  101 % (see {doc}`radiated-fields`).
+  100.1 % (see {doc}`radiated-fields`).
 
 ## Reproducibility
 
@@ -212,8 +212,8 @@ What the previous pages measured, in one place:
 * - Input impedance of a strip against published values
   - 1 to 2 Ω on fine meshes
   - {doc}`excitations`
-* - Radiated power of the dipole model of `harmolab/efield/`
-  - $2\times10^{-4}$, plus $4\times10^{-4}$ for the `efield2` sphere
+* - Radiated power from the far field (Dunavant rule of degree 5 on each triangle)
+  - $10^{-13}$ to $3\times10^{-11}$; below $10^{-6}$ with $\lambda/8$ cells
   - {doc}`radiated-fields`
 * - Reduced multiport model against a full solve
   - $10^{-13}$

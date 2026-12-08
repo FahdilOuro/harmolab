@@ -163,8 +163,8 @@ fixes.
   delta-gap models (`DeltaGapEdge`, `DeltaGapCut`) feed one RWG edge or a whole cut of edges. Several
   ports can be fed at once, each with its own complex voltage.
 - **Fields from the currents.** Once $\mathbf J$ is known, the fields in space are not computed with
-  {eq}`eq-field-of-current` directly: `harmolab/efield/` replaces each RWG function by a small dipole
-  (see {doc}`radiated-fields`).
+  {eq}`eq-field-of-current` in closed form: `harmolab/efield/` integrates it with a Gauss–Dunavant
+  rule on each triangle, i.e. as a sum of current elements at the nodes (see {doc}`radiated-fields`).
 
 ## Assumptions and limits
 

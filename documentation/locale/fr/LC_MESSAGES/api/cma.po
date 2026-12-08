@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: HarmoLab 0.0.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-27 12:49+0100\n"
+"POT-Creation-Date: 2026-12-08 21:58+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fr\n"
@@ -210,13 +210,22 @@ msgstr ""
 msgid "A characteristic mode has no associated physical excitation, so there is no input power P_in to normalize against (unlike harmolab.efield.efield2.radiation_intensity_distribution_over_sphere_surface, which also reports an efficiency against a real P_in -- meaningless for a mode in isolation). Directivity D(theta,phi) = 4*pi*U(theta,phi)/P_rad only needs the mode's own radiated power, and is invariant to the eigenvector's arbitrary normalization: scaling the \"current\" by any constant scales U and P_rad by the same factor, so D is unaffected."
 msgstr ""
 
+msgid "The mode current is radiated through the current elements of the radiation integral (Dunavant points of every triangle, compute_quadrature_dipoles), and P_rad is the Gauss-Legendre integral of efield2.compute_total_radiated_power."
+msgstr ""
+
+msgid "param points"
+msgstr ""
+
+msgid "type points"
+msgstr ""
+
+msgid "mesh objects (from DataManager_rwg2.load_data(path.mat_mesh2))"
+msgstr ""
+
 msgid "param triangles"
 msgstr ""
 
 msgid "type triangles"
-msgstr ""
-
-msgid "mesh objects (from DataManager_rwg2.load_data(path.mat_mesh2))"
 msgstr ""
 
 msgid "param edges"

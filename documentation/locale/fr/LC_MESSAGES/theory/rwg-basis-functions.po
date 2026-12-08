@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: HarmoLab 0.0.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-27 12:49+0100\n"
+"POT-Creation-Date: 2026-12-08 21:58+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fr\n"
@@ -297,8 +297,8 @@ msgid "The **impedance matrix does not use the centroid values.** `harmolab.util
 msgstr "La **matrice d'impédance n'utilise pas les valeurs aux centroïdes.** `harmolab.utils.impedance.impmet` évalue $\\mathbf r - \\mathbf v_n^\\pm$ en chaque nœud de Gauss–Dunavant de chaque triangle, le signe de $T_n^-$ étant porté par le produit des signes d'arêtes (voir {doc}`numerical-integration`)."
 
 #, python-brace-format
-msgid "For the fields, `harmolab.utils.fields.dipole_parameters.compute_dipole_center_moment` replaces each basis function by a small dipole at the middle of its two centroids, with moment $\\mathbf m_n = \\ell_n I_n\\,(\\mathbf r_n^{c-} - \\mathbf r_n^{c+})$ (see {doc}`radiated-fields`)."
-msgstr "Pour les champs, `harmolab.utils.fields.dipole_parameters.compute_dipole_center_moment` remplace chaque fonction de base par un petit dipôle situé au milieu de ses deux centroïdes, de moment $\\mathbf m_n = \\ell_n I_n\\,(\\mathbf r_n^{c-} - \\mathbf r_n^{c+})$ (voir {doc}`radiated-fields`)."
+msgid "The fields do not use them either: `harmolab.utils.fields.dipole_parameters.compute_quadrature_dipoles` evaluates $\\mathbf f_n$ at the Gauss–Dunavant nodes of each triangle and turns the current into current elements at those nodes (see {doc}`radiated-fields`). Their moments on the two triangles of edge $n$ add up to $\\int\\mathbf f_n\\,dS = \\ell_n(\\mathbf r_n^{c-} - \\mathbf r_n^{c+})$."
+msgstr "Les champs ne les utilisent pas non plus : `harmolab.utils.fields.dipole_parameters.compute_quadrature_dipoles` évalue $\\mathbf f_n$ aux nœuds de Gauss–Dunavant de chaque triangle et transforme le courant en éléments de courant placés en ces nœuds (voir {doc}`radiated-fields`). Leurs moments sur les deux triangles de l'arête $n$ ont pour somme $\\int\\mathbf f_n\\,dS = \\ell_n(\\mathbf r_n^{c-} - \\mathbf r_n^{c+})$."
 
 #, python-brace-format
 msgid "The preprocessing (edge list, search for $T_n^\\pm$, ρ vectors at the centroids) follows the MATLAB scripts of Makarov {footcite:p}`makarov2001,makarov2002`, from which `rwg1.py` and `rwg2.py` were translated."

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: HarmoLab 0.0.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-27 12:49+0100\n"
+"POT-Creation-Date: 2026-12-08 21:58+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fr\n"
@@ -210,8 +210,8 @@ msgid "**Ports.** The antenna is fed through ports (`harmolab.utils.ports`, see 
 msgstr "**Ports.** L'antenne est alimentée par des ports (`harmolab.utils.ports`, voir {doc}`ports`). La source à gap amélioré (`EnhancedGap`) applique un champ uniforme selon l'axe `'x'`, `'y'` ou `'z'` dans un cube de côté $W$ (`gap_width`) centré sur le point d'alimentation, et alimente chaque fonction RWG selon la partie de ses triangles située dans le cube, intégrée exactement. C'est l'éq. (7) du modèle de source à gap amélioré de {footcite:t}`ding2013`, avec une généralisation : la fenêtre de l'article est une bande de largeur $W$ selon l'axe d'excitation, celle du code un cube autour du point d'alimentation, pour qu'une alimentation à une jonction entre surfaces n'excite pas de triangles éloignés (voir {doc}`excitations`). Deux modèles delta-gap (`DeltaGapEdge`, `DeltaGapCut`) alimentent une arête RWG ou toute une coupe d'arêtes. Plusieurs ports peuvent être alimentés à la fois, chacun avec sa propre tension complexe."
 
 #, python-brace-format
-msgid "**Fields from the currents.** Once $\\mathbf J$ is known, the fields in space are not computed with {eq}`eq-field-of-current` directly: `harmolab/efield/` replaces each RWG function by a small dipole (see {doc}`radiated-fields`)."
-msgstr "**Champs à partir des courants.** Une fois $\\mathbf J$ connu, les champs dans l'espace ne sont pas calculés directement avec {eq}`eq-field-of-current` : `harmolab/efield/` remplace chaque fonction RWG par un petit dipôle (voir {doc}`radiated-fields`)."
+msgid "**Fields from the currents.** Once $\\mathbf J$ is known, the fields in space are not computed with {eq}`eq-field-of-current` in closed form: `harmolab/efield/` integrates it with a Gauss–Dunavant rule on each triangle, i.e. as a sum of current elements at the nodes (see {doc}`radiated-fields`)."
+msgstr "**Champs à partir des courants.** Une fois $\\mathbf J$ connu, les champs dans l'espace ne sont pas calculés avec {eq}`eq-field-of-current` sous forme fermée : `harmolab/efield/` l'intègre avec une règle de Gauss–Dunavant sur chaque triangle, c'est-à-dire comme une somme d'éléments de courant placés aux nœuds (voir {doc}`radiated-fields`)."
 
 msgid "Assumptions and limits"
 msgstr "Hypothèses et limites"

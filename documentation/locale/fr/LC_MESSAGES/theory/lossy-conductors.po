@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: HarmoLab 0.0.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-27 12:49+0100\n"
+"POT-Creation-Date: 2026-12-08 21:58+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fr\n"
@@ -135,12 +135,12 @@ msgid "$P_\\mathrm{in} = \\tfrac12\\mathrm{Re}\\{V^\\mathsf T I^*\\}$, from the 
 msgstr "$P_\\mathrm{in} = \\tfrac12\\mathrm{Re}\\{V^\\mathsf T I^*\\}$, à partir des résultats des ports ;"
 
 #, python-brace-format
-msgid "$P_\\mathrm{rad}$ obtained by integrating the far field of the **dipole model** over a sphere (see {doc}`radiated-fields`), not from $\\tfrac12 I^\\mathsf H R I$;"
-msgstr "$P_\\mathrm{rad}$ obtenue en intégrant sur une sphère le champ lointain du **modèle dipolaire** (voir {doc}`radiated-fields`), et non à partir de $\\tfrac12 I^\\mathsf H R I$ ;"
+msgid "$P_\\mathrm{rad}$ obtained by integrating the far field of the currents over all directions (`far_field.radiated_power`, see {doc}`radiated-fields`), not from $\\tfrac12 I^\\mathsf H R I$;"
+msgstr "$P_\\mathrm{rad}$ obtenue en intégrant le champ lointain des courants sur toutes les directions (`far_field.radiated_power`, voir {doc}`radiated-fields`), et non à partir de $\\tfrac12 I^\\mathsf H R I$ ;"
 
 #, python-brace-format
-msgid "and then **caps the result at 100 %** (`min(efficiency, 1.0)`), printing a warning above 101 %. The dissipated power $P_\\mathrm{cond}$ is never computed on this path. Any error of the dipole model on $P_\\mathrm{rad}$ therefore goes straight into $\\eta$, and an overestimate is hidden by the cap. This is the context of the known issue on the efficiency of lossy antennas (`lossy_antenna/copper_antenna.ipynb`, see {doc}`../validation/feature-status`)."
-msgstr "puis **plafonne le résultat à 100 %** (`min(efficiency, 1.0)`), en affichant un avertissement au-delà de 101 %. La puissance dissipée $P_\\mathrm{cond}$ n'est jamais calculée sur ce chemin. Toute erreur du modèle dipolaire sur $P_\\mathrm{rad}$ passe donc directement dans $\\eta$, et une surestimation est masquée par le plafond. C'est le contexte du problème connu sur le rendement des antennes à pertes (`lossy_antenna/copper_antenna.ipynb`, voir {doc}`../validation/feature-status`)."
+msgid "and reports the ratio as it is, with a warning above $1 + 10^{-3}$. The dissipated power $P_\\mathrm{cond}$ is never computed on this path: $\\eta$ is right only as far as $P_\\mathrm{rad}$ is. The far-field integral is accurate to better than $10^{-6}$ on usual meshes. Until December 2026 it came from one dipole per RWG function, which overestimated $P_\\mathrm{rad}$ by up to a few percent, and the result was capped at 100 %, which hid the overestimate. This is the context of the known issue on the efficiency of lossy antennas (`lossy_antenna/copper_antenna.ipynb`, see {doc}`../validation/feature-status`), to be checked again with the new $P_\\mathrm{rad}$."
+msgstr "et rapporte le rapport tel quel, avec un avertissement au-delà de $1 + 10^{-3}$. La puissance dissipée $P_\\mathrm{cond}$ n'est jamais calculée sur ce chemin : $\\eta$ n'est juste que dans la mesure où $P_\\mathrm{rad}$ l'est. L'intégrale de champ lointain est précise à mieux que $10^{-6}$ sur les maillages usuels. Jusqu'en décembre 2026, elle venait d'un dipôle par fonction RWG, qui surestimait $P_\\mathrm{rad}$ de quelques pour cent au plus, et le résultat était plafonné à 100 %, ce qui masquait la surestimation. C'est le contexte du problème connu sur le rendement des antennes à pertes (`lossy_antenna/copper_antenna.ipynb`, voir {doc}`../validation/feature-status`), à revérifier avec la nouvelle $P_\\mathrm{rad}$."
 
 #, python-brace-format
 msgid "**The reduced multiport model computes the balance exactly.** `optim.reduced_model.ReducedMultiport` uses $Z_t = Z + \\alpha Z_s\\mathsf G$ and evaluates $P_\\mathrm{rad} = \\tfrac12 I^\\mathsf H R I$ and $P_\\mathrm{cond} = \\tfrac12\\mathrm{Re}(\\alpha Z_s)\\,I^\\mathsf H\\mathsf G I$ directly from the currents, with $\\eta$ (`radiation_efficiency`) and the residual of {eq}`eq-power-balance` (`power_balance_residual`) as outputs (see {doc}`reduced-multiport`)."
@@ -165,8 +165,8 @@ msgid "**One conductivity** for the whole mesh."
 msgstr "**Une seule conductivité** pour tout le maillage."
 
 #, python-brace-format
-msgid "**Efficiency on the `efield2` path**: dipole-model $P_\\mathrm{rad}$ and a cap at 100 %. For a quantitative efficiency use the power balance {eq}`eq-power-balance`, as the reduced multiport model does."
-msgstr "**Rendement sur le chemin `efield2`** : $P_\\mathrm{rad}$ issue du modèle dipolaire et plafond à 100 %. Pour un rendement quantitatif, utilisez le bilan de puissance {eq}`eq-power-balance`, comme le fait le modèle multiport réduit."
+msgid "**Efficiency on the `efield2` path**: $P_\\mathrm{rad}$ from the far field, $P_\\mathrm{cond}$ not computed. To separate the two losses use the power balance {eq}`eq-power-balance`, as the reduced multiport model does."
+msgstr "**Rendement sur le chemin `efield2`** : $P_\\mathrm{rad}$ issue du champ lointain, $P_\\mathrm{cond}$ non calculée. Pour séparer les deux pertes, utilisez le bilan de puissance {eq}`eq-power-balance`, comme le fait le modèle multiport réduit."
 
 msgid "Continue"
 msgstr "Pour continuer"

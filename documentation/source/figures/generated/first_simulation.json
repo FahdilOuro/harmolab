@@ -1,7 +1,7 @@
 {
   "notebook": "documentation/figure_notebooks/guide_first_simulation.ipynb",
-  "solver_commit": "72fb8c6",
-  "generated": "2026-11-27",
+  "solver_commit": "fec0049",
+  "generated": "2026-12-08",
   "plotly_version": "6.2.0",
   "figures": {
     "first_simulation_current": [

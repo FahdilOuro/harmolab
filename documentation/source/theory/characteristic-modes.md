@@ -255,9 +255,9 @@ decomposition of a driven current are not computed by `harmolab/cma/`; they foll
 {eq}`eq-cma-orthogonality` and the eigenvectors it returns.
 
 **Side effects to know.** `cma_algorithm` and `cma_frequency_sweep` write their results and reports
-under `data/antennas_cma/` (relative to the working directory). `compute_modal_farfield` evaluates
-the field with the dipole model of {doc}`radiated-fields` and returns a **directivity** (a mode has no
-input power); it reads, and creates if missing, the sphere mesh `data/gmsh_files/hollow_sphere.msh`.
+under `data/antennas_cma/` (relative to the working directory). `compute_modal_farfield(points, triangles, edges, …)`
+evaluates the field with the current elements of {doc}`radiated-fields` and returns a **directivity**
+(a mode has no input power); it reads, and creates if missing, the sphere mesh `data/gmsh_files/hollow_sphere.msh`.
 
 ## Validation
 
@@ -288,8 +288,8 @@ input power); it reads, and creates if missing, the sphere mesh `data/gmsh_files
   `mode_report`.
 - Tracking is reliable only with enough modes kept and enough frequency points; its events say where
   it was not.
-- The modal far field uses the dipole model, and the sphere mesh file it needs is written to
-  `data/`.
+- The modal far field is drawn on the sphere of `efield2` (radius 100 m), whose mesh file is written
+  to `data/`.
 
 ## Continue
 

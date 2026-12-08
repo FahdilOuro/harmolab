@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: HarmoLab 0.0.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-27 12:49+0100\n"
+"POT-Creation-Date: 2026-12-08 21:58+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fr\n"
@@ -123,8 +123,8 @@ msgid "**Files from different meshes** (`mesh_io`). The stages of the file pipel
 msgstr "**Fichiers issus de maillages différents** (`mesh_io`). Les étapes de la chaîne de fichiers enregistrent une empreinte du maillage (`compute_mesh_fingerprint`). Avant de résoudre, `rwg4.calculate_current_radiation` et `calculate_current_scattering` vérifient que les fichiers `_mesh2` et `_impedance` portent la même et lèvent `MeshConsistencyError` sinon : un fichier d'impédance périmé ne peut pas être combiné avec un nouveau maillage. Les fichiers écrits avant l'existence de l'empreinte passent sans message."
 
 #, python-brace-format
-msgid "**After a run**: `check_simulation_stability` (above), and the efficiency warning of `efield2` above 101 % (see {doc}`radiated-fields`)."
-msgstr "**Après un calcul** : `check_simulation_stability` (ci-dessus), et l'avertissement de rendement d'`efield2` au-delà de 101 % (voir {doc}`radiated-fields`)."
+msgid "**After a run**: `check_simulation_stability` (above), and the efficiency warning of `efield2` above 100.1 % (see {doc}`radiated-fields`)."
+msgstr "**Après un calcul** : `check_simulation_stability` (ci-dessus), et l'avertissement de rendement d'`efield2` au-delà de 100.1 % (voir {doc}`radiated-fields`)."
 
 msgid "Reproducibility"
 msgstr "Reproductibilité"
@@ -214,12 +214,12 @@ msgstr "1 à 2 Ω sur les maillages fins"
 msgid "{doc}`excitations`"
 msgstr "{doc}`excitations`"
 
-msgid "Radiated power of the dipole model of `harmolab/efield/`"
-msgstr "Puissance rayonnée du modèle dipolaire de `harmolab/efield/`"
+msgid "Radiated power from the far field (Dunavant rule of degree 5 on each triangle)"
+msgstr "Puissance rayonnée tirée du champ lointain (règle de Dunavant de degré 5 sur chaque triangle)"
 
 #, python-brace-format
-msgid "$2\\times10^{-4}$, plus $4\\times10^{-4}$ for the `efield2` sphere"
-msgstr "$2\\times10^{-4}$, plus $4\\times10^{-4}$ pour la sphère d'`efield2`"
+msgid "$10^{-13}$ to $3\\times10^{-11}$; below $10^{-6}$ with $\\lambda/8$ cells"
+msgstr "$10^{-13}$ à $3\\times10^{-11}$ ; moins de $10^{-6}$ avec des mailles de $\\lambda/8$"
 
 #, python-brace-format
 msgid "{doc}`radiated-fields`"

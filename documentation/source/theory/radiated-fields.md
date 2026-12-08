@@ -1,12 +1,12 @@
 # Radiated fields, directivity and gain
 
 {.mom-status}
-{bdg-info}`Draft` Written from `harmolab/utils/fields/dipole_parameters.py`, `harmolab/utils/fields/point_field.py`, `harmolab/efield/efield1.py` to `efield3.py`, `harmolab/optim/farfield.py` and `harmolab/cma/modal_farfield.py` at commit `5e8d892`; module paths updated at commit `72fb8c6`. Awaiting review.
+{bdg-info}`Draft` Written from `harmolab/utils/fields/dipole_parameters.py`, `harmolab/utils/fields/point_field.py`, `harmolab/efield/efield1.py` to `efield3.py`, `harmolab/efield/far_field.py`, `harmolab/optim/farfield.py` and `harmolab/cma/modal_farfield.py` at commit `5e8d892`; rewritten for the radiation integral by quadrature at commit `fec0049`. Awaiting review.
 
 Once the edge currents $I$ are known, every field quantity follows from them: the field at any point,
 the radiated power, the pattern, the directivity, the polarisation and the radar cross section. This
-page defines those quantities and says how the solver computes them. It has two ways of doing it,
-which agree closely but not exactly.
+page defines those quantities and says how the solver computes them: every routine integrates the
+currents over the triangles with the same quadrature rule.
 
 ## The idea
 
@@ -119,17 +119,42 @@ incident wave:
 :::{admonition} Theory vs. implementation
 :class: theory
 
-The post-processing in `harmolab/efield/` does not evaluate {eq}`eq-rf-farfield`: it uses a **dipole
-model** of the currents and integrates the power over a meshed sphere. The exact radiation vector is
-implemented separately, in `harmolab/optim/farfield.py`.
+Every field routine evaluates {eq}`eq-rf-farfield` through the same discretisation of the radiation
+integral: the current of each triangle is replaced by current elements at the nodes of a
+Gauss–Dunavant rule ({doc}`numerical-integration`). `harmolab/efield/far_field.py` takes the limit
+$r\to\infty$; `efield1` to `efield3` sum the complete fields of the same elements at a finite
+distance.
 :::
 
-### The dipole model (`harmolab/efield/`)
+### The current elements (`dipole_parameters.compute_quadrature_dipoles`)
 
-This part of the solver comes from the MATLAB code of {footcite:t}`makarov2002`.
-`dipole_parameters.compute_dipole_center_moment` replaces each RWG
-function by a point dipole, placed at the middle of the two centroids, with a moment equal to the
-integral of $I_n\mathbf f_n$:
+On a triangle $T$ the current is linear, and the integral of $\mathbf J$ times any kernel $K$ is
+computed by a Dunavant rule with nodes $\mathbf r_q$ and weights $w_q$, $\sum_q w_q = 1$:
+
+```{math}
+:label: eq-rf-elements
+\int_T \mathbf J(\mathbf r')\,K(\mathbf r')\,dS' \simeq \sum_q \mathbf m_q\,K(\mathbf r_q),
+\qquad
+\mathbf m_q = w_q\,A_T\,\mathbf J(\mathbf r_q),
+```
+
+with $\mathbf J = \sum_n I_n\mathbf f_n$ and, from {doc}`rwg-basis-functions`,
+$\mathbf f_n = \frac{\ell_n}{2A_n^+}(\mathbf r - \mathbf v_n^+)$ on $T_n^+$ and
+$\mathbf f_n = \frac{\ell_n}{2A_n^-}(\mathbf v_n^- - \mathbf r)$ on $T_n^-$. Each $\mathbf m_q$ is a
+current element (a small dipole, in A·m) placed at $\mathbf r_q$. The free vertex $\mathbf v_n^\pm$ is
+obtained as $3\,\mathbf r_n^{c\pm}$ minus the two ends of edge $n$.
+
+Because $\mathbf J$ is linear on each triangle, every rule integrates it exactly: whatever the degree,
+the moments on the two triangles of edge $n$ add up to
+$\int I_n\mathbf f_n\,dS = \ell_n I_n(\mathbf r_n^{c-} - \mathbf r_n^{c+})$. What the rule
+approximates is the variation of the kernel over the triangle, here the phase
+$e^{jk\hat{\mathbf r}\cdot\mathbf r'}$: the error is $O\big((kh)^{p+1}\big)$ for a rule of degree $p$
+and triangles of size $h$. The default degree is 5, with 7 nodes per triangle
+(`DEFAULT_QUADRATURE_ORDER`); {numref}`fig-rf-models` shows what it leaves.
+
+:::{note}
+The MATLAB code of {footcite:t}`makarov2002`, and this solver until December 2026, put one dipole per
+RWG function at the middle of its two centroids:
 
 ```{math}
 :label: eq-rf-dipole
@@ -138,59 +163,65 @@ integral of $I_n\mathbf f_n$:
 \mathbf r_n = \tfrac12\left(\mathbf r_n^{c+} + \mathbf r_n^{c-}\right).
 ```
 
-The moment is exact: $\int\mathbf f_n\,dS = \ell_n(\mathbf r_n^{c-} - \mathbf r_n^{c+})$. What the model
-approximates is the phase: all the current of $\mathbf f_n$ radiates from the single point
-$\mathbf r_n$.
+The moment is exact, but all the current of $\mathbf f_n$ radiates from the single point
+$\mathbf r_n$. This overestimates the radiated power by $O\big((kd)^2\big)$,
+$d = |\mathbf r_n^{c-} - \mathbf r_n^{c+}|$: by 1 % to 6 % on strips meshed with $\lambda/14$ to
+$\lambda/8$ cells, and the efficiency printed by `efield2`, capped at 100 %, hid it. The model was
+removed in favour of {eq}`eq-rf-elements`.
+:::
 
-`point_field.radiated_scattered_field_at_a_point` then sums the **complete** fields of these dipoles
-(near, intermediate and far terms) at the observation point $\mathbf r$. With
-$\mathbf R = \mathbf r - \mathbf r_n$, $R = |\mathbf R|$,
+### Fields at a finite distance (`efield1` to `efield3`)
+
+`point_field.radiated_scattered_field_at_a_point` sums the **complete** fields of the current
+elements (near, intermediate and far terms) at the observation point $\mathbf r$. With
+$\mathbf R = \mathbf r - \mathbf r_q$, $R = |\mathbf R|$,
 $C = \frac{1}{R^2}\big(1 + \frac{1}{jkR}\big)$ and
-$\mathbf M = \frac{\mathbf R\cdot\mathbf m_n}{R^2}\,\mathbf R$:
+$\mathbf M = \frac{\mathbf R\cdot\mathbf m_q}{R^2}\,\mathbf R$:
 
 ```{math}
 :label: eq-rf-dipole-fields
 \begin{aligned}
-\mathbf H_n &= \frac{jk}{4\pi}\,(\mathbf m_n\times\mathbf R)\,C\,e^{-jkR},\\
-\mathbf E_n &= \frac{\eta_0}{4\pi}\Big[(\mathbf M - \mathbf m_n)\Big(\frac{jk}{R} + C\Big) + 2\,\mathbf M\,C\Big]e^{-jkR}.
+\mathbf H_q &= \frac{jk}{4\pi}\,(\mathbf m_q\times\mathbf R)\,C\,e^{-jkR},\\
+\mathbf E_q &= \frac{\eta_0}{4\pi}\Big[(\mathbf M - \mathbf m_q)\Big(\frac{jk}{R} + C\Big) + 2\,\mathbf M\,C\Big]e^{-jkR}.
 \end{aligned}
 ```
 
-Far away only the $jk/R$ term survives and $\mathbf E_n$ tends to {eq}`eq-rf-farfield` with
-$\mathbf N = \mathbf m_n\,e^{jk\hat{\mathbf r}\cdot\mathbf r_n}$. `dipole_parameters.compute_e_h_field`
-adds the contributions of all the edges and returns $\mathbf E$, $\mathbf H$, the time-averaged
-Poynting vector $\mathbf S = \tfrac12\mathrm{Re}\{\mathbf E\times\mathbf H^*\}$, $w = |\mathbf S|$ and
-$u = |\mathbf r|^2 w$.
+Far away only the $jk/R$ term survives and the sum tends to {eq}`eq-rf-farfield` with
+$\mathbf N = \sum_q \mathbf m_q\,e^{jk\hat{\mathbf r}\cdot\mathbf r_q}$.
+`dipole_parameters.compute_e_h_field` adds the contributions of all the elements and returns
+$\mathbf E$, $\mathbf H$, the time-averaged Poynting vector
+$\mathbf S = \tfrac12\mathrm{Re}\{\mathbf E\times\mathbf H^*\}$, $w = |\mathbf S|$ and
+$u = |\mathbf r|^2 w$. The functions of `efield1` to `efield3` take the degree of the rule as
+`quadrature_order` (default 5).
 
-**`efield1`** prints these quantities at one point (`calculate_electric_magnetic_field_at_point`), and
-the $\theta$, $\phi$, RHCP and LHCP components with the axial ratio
-(`analyze_point_fields_polarization`). In scattering mode it also prints the RCS,
-`efield1.compute_rcs`: $\sigma = 4\pi|\mathbf r|^2|\mathbf E^s|^2/|\mathbf E_0|^2$, i.e.
+**`efield1`** prints these quantities at one point and returns $\mathbf E$ and $\mathbf H$
+(`calculate_electric_magnetic_field_at_point`); it also gives the $\theta$, $\phi$, RHCP and LHCP
+components with the axial ratio (`analyze_point_fields_polarization`). In scattering mode it prints
+the RCS, `efield1.compute_rcs`: $\sigma = 4\pi|\mathbf r|^2|\mathbf E^s|^2/|\mathbf E_0|^2$, i.e.
 {eq}`eq-rf-rcs` at a finite distance, with $\mathbf E_0$ the `polarization` vector given to
 `scattering_algorithm` (which uses it as is, without normalising it). The result therefore does not
 depend on the amplitude chosen for the incident wave.
 
-**`efield2`** (`radiation_intensity_distribution_over_sphere_surface`) works on a sphere of **radius
-100 m** centred at the origin: the unit sphere of `gmsh_function.create_hollow_sphere` (10 296
-triangles), scaled by 100 in `load_or_create_hollow_sphere`. With $\mathbf c_t$ and $A_t$ the
-centroid and area of sphere triangle $t$:
+**`efield2`** (`radiation_intensity_distribution_over_sphere_surface`) draws the pattern on a sphere
+of **radius 100 m** centred at the origin: the unit sphere of `gmsh_function.create_hollow_sphere`
+(10 296 triangles), scaled by 100 in `load_or_create_hollow_sphere`. With $\mathbf c_t$ the centroid
+of sphere triangle $t$, the maximum directivity is
 
 ```{math}
 :label: eq-rf-efield2
-P_\mathrm{rad} \approx \sum_t |\mathbf S(\mathbf c_t)|\,A_t,
-\qquad
-D_\mathrm{max} \approx \frac{4\pi\,\max_t |\mathbf c_t|^2\,|\mathbf S(\mathbf c_t)|}{P_\mathrm{rad}} .
+D_\mathrm{max} \approx \frac{4\pi\,\max_t |\mathbf c_t|^2\,|\mathbf S(\mathbf c_t)|}{P_\mathrm{rad}},
 ```
 
-The value is printed and saved (`gainLinear` in `path.mat_gain_power`) as **"Gain"**, but it is
-normalised by $P_\mathrm{rad}$: it is the **directivity**. The 3D pattern is drawn from the same
-quantity at the sphere vertices, in dB.
+with $P_\mathrm{rad}$ from `far_field.radiated_power` ({eq}`eq-rf-prad-gl` below), not from the
+sphere mesh. The value is printed and saved (`gainLinear` in `path.mat_gain_power`) as **"Gain"**,
+but it is normalised by $P_\mathrm{rad}$: it is the **directivity**. The 3D pattern is drawn from the
+same quantity at the sphere vertices, in dB.
 
 **The efficiency** printed by `efield2.compute_antenna_efficiency_metrics` is
-$\min(P_\mathrm{rad}/P_\mathrm{in},\,1)$, with $P_\mathrm{rad}$ from {eq}`eq-rf-efield2` and
-$P_\mathrm{in} = \tfrac12\mathrm{Re}\{V^\mathsf T I^*\}$ from the port results ({doc}`excitations`). A
-warning is printed above 101 %. The consequences for lossy antennas are discussed in
-{doc}`lossy-conductors`.
+$P_\mathrm{rad}/P_\mathrm{in}$, with $P_\mathrm{in} = \tfrac12\mathrm{Re}\{V^\mathsf T I^*\}$ from the
+port results ({doc}`excitations`). It is not clipped: for a perfect conductor it is 1 to the accuracy
+of {eq}`eq-rf-elements` (better than $10^{-6}$ with $\lambda/8$ cells), and a warning is printed above
+$1 + 10^{-3}$. The case of lossy antennas is discussed in {doc}`lossy-conductors`.
 
 **Circular polarisation.** `efield2.polar_circular_gain_distribution_over_sphere` (aliases
 `display_rhcp_gain`, `display_lhcp_gain`) and `efield3.antenna_circular_directivity_pattern` compute
@@ -200,45 +231,78 @@ the IEEE convention: a pure RHCP wave has $\arg E_\phi - \arg E_\theta = -90°$.
 
 **`efield3`** draws two cuts at $r$ = 100 m, normalised by the $P_\mathrm{rad}$ that `efield2` saved
 (so `efield2` must run first). `antenna_directivity_pattern`: the $yz$ plane ($\phi = 90°$), against
-the angle from the $+y$ axis, and the $xy$ plane ($\theta = 90°$), against $\phi$.
-`antenna_circular_directivity_pattern`: the $yz$ plane ($\phi = 90°$) and the $xz$ plane
-($\phi = 0°$), against the angle from the $+y$ and $+x$ axis respectively.
+the angle from the $+y$ axis, and the $xy$ plane ($\theta = 90°$), against $\phi$; it returns the
+two cuts in dB. `antenna_circular_directivity_pattern`: the $yz$ plane ($\phi = 90°$) and the $xz$
+plane ($\phi = 0°$), against the angle from the $+y$ and $+x$ axis respectively.
 
-**Characteristic modes.** `cma.modal_farfield.compute_modal_farfield` uses the same dipole model and
-the same sphere for the directivity of one mode.
+**Characteristic modes.** `cma.modal_farfield.compute_modal_farfield(points, triangles, edges, …)`
+uses the same current elements, the same sphere and the same $P_\mathrm{rad}$ for the directivity of
+one mode.
 
-### The exact radiation integral (`harmolab/optim/farfield.py`)
+### The far field (`efield/far_field.py`)
 
-`RadiationOperator(points, triangles, edges, frequency, quad_order=7)` evaluates $\mathbf n_n$ in
-{eq}`eq-rf-farfield` with a Gauss–Dunavant rule on each triangle ({doc}`numerical-integration`), so
-the phase is integrated instead of being sampled at one point. `intensity` gives $U_\theta$ and
-$U_\phi$ of {eq}`eq-rf-intensity`. `radiated_power_sphere` integrates $U$ with Gauss–Legendre nodes in
-$\cos\theta$ and the trapezoid rule in $\phi$, on a grid sized from $ka$ ($a$ the radius of the mesh
-about its centroid): enough to integrate $|\mathbf N|^2$ to rounding error. It uses the constants
-$\varepsilon_0$, $\mu_0$ of `calculate_z_matrice`, so its $P_\mathrm{rad}$ can be compared with
-{eq}`eq-rf-prad-r` to machine precision. The reduced multiport model uses it for its far-field
-objectives ({doc}`reduced-multiport`).
+`far_field_vectors` evaluates the limit of {eq}`eq-rf-dipole-fields` for $r\to\infty$, without an
+observation sphere:
 
-## How close are the two? A check
+```{math}
+:label: eq-rf-farfield-elements
+\mathbf F(\hat{\mathbf r}) = \lim_{r\to\infty} r\,e^{jkr}\,\mathbf E
+= \frac{jk\eta_0}{4\pi}\sum_q\Big[(\hat{\mathbf r}\cdot\mathbf m_q)\,\hat{\mathbf r} - \mathbf m_q\Big]
+e^{jk\hat{\mathbf r}\cdot\mathbf r_q},
+\qquad
+U = \frac{|\mathbf F|^2}{2\eta_0}.
+```
 
-The centre-fed strip of {doc}`excitations` (75 MHz, 2 m × 5 cm, gap 50 mm) was solved on five meshes
-and its radiated power computed four ways: {eq}`eq-rf-prad-r` as the reference, the exact radiation
-integral, and the dipole model integrated either as `efield2` does or on an accurate Gauss–Legendre
-sphere.
+`radiated_power` integrates $U$ over the sphere. The elements are first moved by their mean position
+($|\mathbf F|$ does not change); with $a$ the largest distance of an element from it,
+$L = \lceil ka\rceil + 10$, the rule takes the $L+1$ Gauss–Legendre nodes $u_i$, weights $\omega_i$,
+in $u = \cos\theta$ and $2L+2$ equally spaced angles $\phi_j$:
+
+```{math}
+:label: eq-rf-prad-gl
+P_\mathrm{rad} \simeq \frac{2\pi}{2L+2}\sum_{i=1}^{L+1}\sum_{j=1}^{2L+2}\omega_i\,
+U(\arccos u_i,\,\phi_j).
+```
+
+It is exact for polynomials of degree $2L+1$ in $u$ and for $e^{jm\phi}$, $|m|\le 2L+1$, i.e. for
+$|\mathbf F|^2$ when the field is band-limited to degree $L$, as the field of currents inside a sphere
+of radius $a$ is, up to a tail past $ka$ that the margin of 10 makes negligible. The poles are not
+nodes, so the angular basis is never needed there.
+
+`far_field_pattern(path)` reads a solved radiation problem and returns a `FarFieldPattern`: $F_\theta$
+and $F_\phi$ on a 2° grid and on the three principal cuts at 0.5°, with $P_\mathrm{rad}$ from
+{eq}`eq-rf-prad-gl`. The Qt interface computes its far-field results with it.
+
+### The radiation operator of the reduced multiport model (`optim/farfield.py`)
+
+`RadiationOperator(points, triangles, edges, frequency, quad_order=7)` is an independent
+implementation of the same integral, written for the reduced multiport model
+({doc}`reduced-multiport`): it keeps $\mathbf n_n(\hat{\mathbf r})$ of {eq}`eq-rf-farfield` edge by
+edge, so that a far-field objective is a quadratic form in the port voltages. `intensity` gives
+$U_\theta$ and $U_\phi$ of {eq}`eq-rf-intensity`; `radiated_power_sphere` integrates $U$ with
+Gauss–Legendre nodes in $\cos\theta$ and the trapezoid rule in $\phi$, on a grid sized from $ka$. It
+uses the constants $\varepsilon_0$, $\mu_0$ of `calculate_z_matrice`, so its $P_\mathrm{rad}$ can be
+compared with {eq}`eq-rf-prad-r` to machine precision.
+
+## How accurate is it? A check
+
+The centre-fed strip of {doc}`excitations` (75 MHz, 2 m × 5 cm, gap 50 mm) was solved on five meshes.
+The far field was computed with rules of degree 1 to 7 and compared with degree 11, and the radiated
+power was computed from the far field and compared with {eq}`eq-rf-prad-r`.
 
 ```{figure} ../figures/generated/radiated_fields_models.svg
 :name: fig-rf-models
 :class: mom-generated
 :width: 100%
 :target: ../_images/radiated_fields_models.svg
-:alt: Left, two directivity curves of a strip dipole against the angle from the z axis; they overlap down to about minus 20 dBi. Right, relative difference of four radiated-power estimates against the number of triangles, on log axes: the port power and the exact integral stay between 1e-16 and 1e-13, the dipole model levels off near 2e-4 on a Gauss sphere and near 6e-4 on the efield2 sphere.
+:alt: Left, the largest difference of the far-field intensity from the degree-11 rule, relative to its maximum, against the degree of the rule, for five meshes; it falls from about 4e-4 at degree 1 to 1e-8 at degree 3 and 1e-13 at degree 5 on all but the coarsest mesh. Right, relative difference of five radiated-power estimates from one half of I^H R I against the number of triangles, on log axes: the port power stays near 1e-15, the far field of degree 5 and the radiation operator of degree 7 between 1e-14 and 3e-11, degree 3 near 5e-9 and degree 1 near 1.7e-4.
 
-(a) Directivity in the $xz$ plane (the plane of the strip axis), 164 triangles: exact radiation
-integral and dipole model at $r$ = 100 m normalised as `efield2` does. Peak 1.6573 (2.19 dBi) exact
-against 1.6560; within 20 dB of the peak the curves differ by at most 0.004 dB, more in the null along
-the strip. (b) Relative difference of each estimate of $P_\mathrm{rad}$ from
-$\tfrac12 I^\mathsf H R I$.
-[Generated by `documentation/figure_notebooks/theory_radiated_fields.ipynb` on solver commit `72fb8c6`; all values in `radiated_fields.json`. Click to enlarge.]{.mom-provenance}
+(a) Largest difference of the far-field intensity from that of the degree-11 rule, over a 2° × 4°
+grid of directions, relative to its maximum, against the degree of the Dunavant rule. (b) Relative
+difference of each estimate of $P_\mathrm{rad}$ from $\tfrac12 I^\mathsf H R I$: the input power of
+the port, `far_field.radiated_power` with rules of degree 1, 3 and 5, and `RadiationOperator`
+(degree 7).
+[Generated by `documentation/figure_notebooks/theory_radiated_fields.ipynb` on solver commit `fec0049`; all values in `radiated_fields.json`. Click to enlarge.]{.mom-provenance}
 ```
 
 What the figure shows:
@@ -247,31 +311,36 @@ What the figure shows:
   a physical check: with $V = ZI$ and $Z$ symmetric,
   $\tfrac12\mathrm{Re}\{V^\mathsf T I^*\} = \tfrac12\mathrm{Re}\{I^\mathsf H Z I\} = \tfrac12 I^\mathsf H R I$.
   It holds because the impedance matrix is assembled symmetric (`fill_mode="full_sym"`).
-- **The exact radiation integral agrees to $10^{-13}$.** Two independent computations, one through
-  the Green's function in $Z$, the other through the far field, give the same radiated power.
-- **The dipole model is high by about $2\times10^{-4}$ of its own.** On the Gauss–Legendre sphere its
-  error goes from $1.5\times10^{-3}$ (24 triangles) to $2.2\times10^{-4}$ (324 triangles). On the
-  finest mesh the value does not change when the sphere grid is doubled or the radius raised from
-  100 m to 1000 m: it is the error of the model, not of the integration.
-- **The `efield2` sphere adds about $3.6\times10^{-4}$**: one point per facet on 10 296 flat facets.
-  The total error of `efield2` levels off at $5.8\times10^{-4}$.
-- The printed efficiency is 1.0000 on every mesh: the dipole-model $P_\mathrm{rad}$ exceeds
-  $P_\mathrm{in}$ by up to 0.19 %, which the cap at 100 % hides.
+- **The default rule reaches rounding error.** With degree 5 the radiated power differs from
+  $\tfrac12 I^\mathsf H R I$ by $3\times10^{-11}$ on the coarsest mesh and by at most
+  $2\times10^{-13}$ on the others, and the pattern by $6\times10^{-11}$ of its maximum, then
+  $10^{-12}$ to $10^{-13}$. `RadiationOperator`, written separately, agrees to $10^{-13}$. Two
+  independent computations, one through the Green's function in $Z$, the other through the far
+  field, give the same radiated power.
+- **One point per triangle is not enough.** Degree 1 leaves $1.7\times10^{-4}$ on $P_\mathrm{rad}$
+  and $3.5\times10^{-4}$ on the pattern, and refining the mesh does not help: the strip has one cell
+  across its width, so its triangles keep a 5 cm side ($kh \approx 0.08$) whatever the number of
+  cells along it. Degree 3 leaves $5\times10^{-9}$.
+- **The finite radius of `efield1` to `efield3`** is visible on a directivity cut in the plane of the
+  strip axis (164 triangles): the peak is 1.65695 at 100 m and 1.65729 (2.19 dBi) for $r\to\infty$,
+  and within 20 dB of the peak the two cuts differ by at most $4.5\times10^{-3}$ dB.
 
-For a pattern or a directivity these differences do not matter. They matter when a small difference
-of powers is the result: an efficiency close to 1, the loss of a good conductor, the residual field
-of nearly cancelling currents (the reason `optim/farfield.py` was written, as its docstring explains).
-Use {eq}`eq-rf-prad-r` or `RadiationOperator` there.
+These errors are far below those of the impedance matrix and of the port model
+({doc}`numerical-limits`). On antennas whose cells are larger compared with the wavelength the
+default rule still leaves less than $10^{-6}$ ($\lambda/8$ cells), so an efficiency of a perfect
+conductor that is not 1 to that accuracy points to a problem upstream (port, mesh), not to the field
+computation.
 
 ## Assumptions and limits
 
-- **Point dipoles.** Each RWG function radiates from one point. The fields are good where the
-  observation point is far from the triangles compared with their size, so `efield1` near the surface
-  of the antenna is not reliable.
-- **Finite radius.** `efield2` and `efield3` evaluate the complete dipole fields at 100 m, not the
-  limit $r\to\infty$. For this strip, 100 m and 1000 m give the same power; for an antenna whose size
-  is not small compared with 100 m, the observation sphere is no longer in the far field.
-- **Origin.** The sphere is centred at the coordinate origin: the antenna should be meshed around it.
+- **Close to the surface.** The quadrature assumes that the kernel varies slowly over a triangle.
+  At a distance $D$ of the surface comparable with the size $h$ of the triangles, the error becomes
+  $O\big((h/D)^{p+1}\big)$: `efield1` within a few triangle sizes of the antenna is not reliable.
+- **Finite radius.** `efield2` and `efield3` evaluate the complete fields at 100 m, not the limit
+  $r\to\infty$ of `far_field.py`. For an antenna whose size is not small compared with 100 m, the
+  observation sphere is no longer in the far field. $P_\mathrm{rad}$ does not depend on the radius.
+- **Origin.** The sphere of `efield2` and the cuts of `efield3` are centred at the coordinate origin:
+  the antenna should be meshed around it. `far_field.py` does not depend on the origin.
 - **Naming.** "Gain" in `efield2` and "Gain (dBic)" are directivities; neither realised gain nor
   $G = \eta_\mathrm{rad}D$ with a computed $P_\mathrm{cond}$ is reported by `harmolab/efield/`.
 - **RCS** is evaluated at a finite distance (the observation point given to `efield1`), not in the
@@ -285,26 +354,28 @@ Use {eq}`eq-rf-prad-r` or `RadiationOperator` there.
 
 * - Function
   - Computes
-* - `utils/fields/dipole_parameters.compute_dipole_center_moment`
-  - $\mathbf m_n$, $\mathbf r_n$ of {eq}`eq-rf-dipole`
+* - `utils/fields/dipole_parameters.compute_quadrature_dipoles`
+  - $\mathbf m_q$, $\mathbf r_q$ of {eq}`eq-rf-elements`
 * - `utils/fields/point_field.radiated_scattered_field_at_a_point`
-  - fields of every dipole, {eq}`eq-rf-dipole-fields`
+  - fields of every element, {eq}`eq-rf-dipole-fields`
 * - `utils/fields/dipole_parameters.compute_e_h_field`
   - $\mathbf E$, $\mathbf H$, $\mathbf S$, $w$, $u$ at one point
 * - `utils/fields/dipole_parameters.compute_spherical_e_field`, `compute_circular_components`
   - $E_\theta$, $E_\phi$; $E_\mathrm R$, $E_\mathrm L$ of {eq}`eq-rf-cp`
+* - `efield/far_field.far_field_vectors`, `radiated_power`, `far_field_pattern`
+  - $\mathbf F$ of {eq}`eq-rf-farfield-elements`, $P_\mathrm{rad}$ of {eq}`eq-rf-prad-gl`, pattern and cuts
 * - `efield/efield1.calculate_electric_magnetic_field_at_point`, `analyze_point_fields_polarization`
   - fields, polarisation, axial ratio and RCS at one point
 * - `efield/efield1.compute_rcs`
   - $4\pi r^2|\mathbf E^s|^2/|\mathbf E_0|^2$
 * - `efield/efield2.compute_total_radiated_power`
-  - $P_\mathrm{rad}$ and $u$ on the sphere, {eq}`eq-rf-efield2`
+  - $P_\mathrm{rad}$ ({eq}`eq-rf-prad-gl`) and $u$ on the sphere
 * - `efield/efield2.radiation_intensity_distribution_over_sphere_surface`
-  - $D_\mathrm{max}$ (printed as "Gain"), efficiency, 3D pattern
+  - $D_\mathrm{max}$ of {eq}`eq-rf-efield2` (printed as "Gain"), efficiency, 3D pattern
 * - `efield/efield3.antenna_directivity_pattern`, `antenna_circular_directivity_pattern`
   - two pattern cuts each
 * - `optim/farfield.RadiationOperator`
-  - $\mathbf N$, $U$, $P_\mathrm{rad}$ from the exact radiation integral
+  - $\mathbf n_n$, $U$, $P_\mathrm{rad}$ edge by edge, for the reduced multiport model
 ```
 
 ## Continue

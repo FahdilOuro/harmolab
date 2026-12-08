@@ -58,7 +58,7 @@ wrong, {bdg-danger}`Not functional` when the code does not run.
 * - Fields, patterns, polarisation, RCS
   - {bdg-warning-line}`Experimental`
   - `harmolab/efield/`, `harmolab/utils/fields/dipole_parameters.py`
-  - Used by the example notebooks; the old tests (`test_efield1-3`) no longer run. The printed "Gain" of `efield2` is a directivity.
+  - Radiation integral by quadrature since 2026-12-08: `test/test_efield_quadrature.py` checks `efield1` to `efield3` against `efield/far_field.py` and $P_\mathrm{rad} = P_\mathrm{in}$ on a solved strip; the old scripts `test_efield1-3` no longer run. The printed "Gain" of `efield2` is a directivity.
 * - Characteristic modes (one frequency and sweep, tracking, reports)
   - {bdg-success-line}`Stable`
   - `harmolab/cma/`

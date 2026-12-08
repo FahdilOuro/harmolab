@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: HarmoLab 0.0.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-27 12:49+0100\n"
+"POT-Creation-Date: 2026-12-08 22:04+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fr\n"
@@ -23,11 +23,11 @@ msgid "Radiated fields, directivity and gain"
 msgstr "Champs rayonnés, directivité et gain"
 
 #, python-brace-format
-msgid "{bdg-info}`Draft` Written from `harmolab/utils/fields/dipole_parameters.py`, `harmolab/utils/fields/point_field.py`, `harmolab/efield/efield1.py` to `efield3.py`, `harmolab/optim/farfield.py` and `harmolab/cma/modal_farfield.py` at commit `5e8d892`; module paths updated at commit `72fb8c6`. Awaiting review."
-msgstr "{bdg-info}`Brouillon` Rédigé à partir de `harmolab/utils/fields/dipole_parameters.py`, `harmolab/utils/fields/point_field.py`, de `harmolab/efield/efield1.py` à `efield3.py`, de `harmolab/optim/farfield.py` et `harmolab/cma/modal_farfield.py` au commit `5e8d892` ; chemins des modules mis à jour au commit `72fb8c6`. En attente de relecture."
+msgid "{bdg-info}`Draft` Written from `harmolab/utils/fields/dipole_parameters.py`, `harmolab/utils/fields/point_field.py`, `harmolab/efield/efield1.py` to `efield3.py`, `harmolab/efield/far_field.py`, `harmolab/optim/farfield.py` and `harmolab/cma/modal_farfield.py` at commit `5e8d892`; rewritten for the radiation integral by quadrature at commit `fec0049`. Awaiting review."
+msgstr "{bdg-info}`Brouillon` Rédigé à partir de `harmolab/utils/fields/dipole_parameters.py`, `harmolab/utils/fields/point_field.py`, de `harmolab/efield/efield1.py` à `efield3.py`, de `harmolab/efield/far_field.py`, `harmolab/optim/farfield.py` et `harmolab/cma/modal_farfield.py` au commit `5e8d892` ; réécrit pour l'intégrale de rayonnement par quadrature au commit `fec0049`. En attente de relecture."
 
-msgid "Once the edge currents $I$ are known, every field quantity follows from them: the field at any point, the radiated power, the pattern, the directivity, the polarisation and the radar cross section. This page defines those quantities and says how the solver computes them. It has two ways of doing it, which agree closely but not exactly."
-msgstr "Une fois les courants d'arêtes $I$ connus, toutes les grandeurs de champ en découlent : le champ en tout point, la puissance rayonnée, le diagramme, la directivité, la polarisation et la surface équivalente radar. Cette page définit ces grandeurs et indique comment le solveur les calcule. Il dispose pour cela de deux méthodes, qui concordent de près mais pas exactement."
+msgid "Once the edge currents $I$ are known, every field quantity follows from them: the field at any point, the radiated power, the pattern, the directivity, the polarisation and the radar cross section. This page defines those quantities and says how the solver computes them: every routine integrates the currents over the triangles with the same quadrature rule."
+msgstr "Une fois les courants d'arêtes $I$ connus, toutes les grandeurs de champ en découlent : le champ en tout point, la puissance rayonnée, le diagramme, la directivité, la polarisation et la surface équivalente radar. Cette page définit ces grandeurs et indique comment le solveur les calcule : chaque routine intègre les courants sur les triangles avec la même règle de quadrature."
 
 msgid "The idea"
 msgstr "L'idée"
@@ -180,15 +180,34 @@ msgid "Theory vs. implementation"
 msgstr "Théorie et implémentation"
 
 #, python-brace-format
-msgid "The post-processing in `harmolab/efield/` does not evaluate {eq}`eq-rf-farfield`: it uses a **dipole model** of the currents and integrates the power over a meshed sphere. The exact radiation vector is implemented separately, in `harmolab/optim/farfield.py`."
-msgstr "Le post-traitement de `harmolab/efield/` n'évalue pas {eq}`eq-rf-farfield` : il utilise un **modèle dipolaire** des courants et intègre la puissance sur une sphère maillée. Le vecteur de rayonnement exact est implémenté à part, dans `harmolab/optim/farfield.py`."
+msgid "Every field routine evaluates {eq}`eq-rf-farfield` through the same discretisation of the radiation integral: the current of each triangle is replaced by current elements at the nodes of a Gauss–Dunavant rule ({doc}`numerical-integration`). `harmolab/efield/far_field.py` takes the limit $r\\to\\infty$; `efield1` to `efield3` sum the complete fields of the same elements at a finite distance."
+msgstr "Toutes les routines de champ évaluent {eq}`eq-rf-farfield` avec la même discrétisation de l'intégrale de rayonnement : le courant de chaque triangle est remplacé par des éléments de courant placés aux nœuds d'une règle de Gauss–Dunavant ({doc}`numerical-integration`). `harmolab/efield/far_field.py` prend la limite $r\\to\\infty$ ; `efield1` à `efield3` somment les champs complets des mêmes éléments à distance finie."
 
-msgid "The dipole model (`harmolab/efield/`)"
-msgstr "Le modèle dipolaire (`harmolab/efield/`)"
+msgid "The current elements (`dipole_parameters.compute_quadrature_dipoles`)"
+msgstr "Les éléments de courant (`dipole_parameters.compute_quadrature_dipoles`)"
+
+msgid "On a triangle $T$ the current is linear, and the integral of $\\mathbf J$ times any kernel $K$ is computed by a Dunavant rule with nodes $\\mathbf r_q$ and weights $w_q$, $\\sum_q w_q = 1$:"
+msgstr "Sur un triangle $T$ le courant est linéaire, et l'intégrale de $\\mathbf J$ multiplié par un noyau $K$ quelconque est calculée par une règle de Dunavant de nœuds $\\mathbf r_q$ et de poids $w_q$, $\\sum_q w_q = 1$ :"
+
+msgid ""
+"\\int_T \\mathbf J(\\mathbf r')\\,K(\\mathbf r')\\,dS' \\simeq \\sum_q \\mathbf m_q\\,K(\\mathbf r_q),\n"
+"\\qquad\n"
+"\\mathbf m_q = w_q\\,A_T\\,\\mathbf J(\\mathbf r_q),"
+msgstr ""
+"\\int_T \\mathbf J(\\mathbf r')\\,K(\\mathbf r')\\,dS' \\simeq \\sum_q \\mathbf m_q\\,K(\\mathbf r_q),\n"
+"\\qquad\n"
+"\\mathbf m_q = w_q\\,A_T\\,\\mathbf J(\\mathbf r_q),"
 
 #, python-brace-format
-msgid "This part of the solver comes from the MATLAB code of {footcite:t}`makarov2002`. `dipole_parameters.compute_dipole_center_moment` replaces each RWG function by a point dipole, placed at the middle of the two centroids, with a moment equal to the integral of $I_n\\mathbf f_n$:"
-msgstr "Cette partie du solveur vient du code MATLAB de {footcite:t}`makarov2002`. `dipole_parameters.compute_dipole_center_moment` remplace chaque fonction RWG par un dipôle ponctuel, placé au milieu des deux centroïdes, de moment égal à l'intégrale de $I_n\\mathbf f_n$ :"
+msgid "with $\\mathbf J = \\sum_n I_n\\mathbf f_n$ and, from {doc}`rwg-basis-functions`, $\\mathbf f_n = \\frac{\\ell_n}{2A_n^+}(\\mathbf r - \\mathbf v_n^+)$ on $T_n^+$ and $\\mathbf f_n = \\frac{\\ell_n}{2A_n^-}(\\mathbf v_n^- - \\mathbf r)$ on $T_n^-$. Each $\\mathbf m_q$ is a current element (a small dipole, in A·m) placed at $\\mathbf r_q$. The free vertex $\\mathbf v_n^\\pm$ is obtained as $3\\,\\mathbf r_n^{c\\pm}$ minus the two ends of edge $n$."
+msgstr "avec $\\mathbf J = \\sum_n I_n\\mathbf f_n$ et, d'après {doc}`rwg-basis-functions`, $\\mathbf f_n = \\frac{\\ell_n}{2A_n^+}(\\mathbf r - \\mathbf v_n^+)$ sur $T_n^+$ et $\\mathbf f_n = \\frac{\\ell_n}{2A_n^-}(\\mathbf v_n^- - \\mathbf r)$ sur $T_n^-$. Chaque $\\mathbf m_q$ est un élément de courant (un petit dipôle, en A·m) placé en $\\mathbf r_q$. Le sommet libre $\\mathbf v_n^\\pm$ s'obtient comme $3\\,\\mathbf r_n^{c\\pm}$ moins les deux extrémités de l'arête $n$."
+
+msgid "Because $\\mathbf J$ is linear on each triangle, every rule integrates it exactly: whatever the degree, the moments on the two triangles of edge $n$ add up to $\\int I_n\\mathbf f_n\\,dS = \\ell_n I_n(\\mathbf r_n^{c-} - \\mathbf r_n^{c+})$. What the rule approximates is the variation of the kernel over the triangle, here the phase $e^{jk\\hat{\\mathbf r}\\cdot\\mathbf r'}$: the error is $O\\big((kh)^{p+1}\\big)$ for a rule of degree $p$ and triangles of size $h$. The default degree is 5, with 7 nodes per triangle (`DEFAULT_QUADRATURE_ORDER`); {numref}`fig-rf-models` shows what it leaves."
+msgstr "Comme $\\mathbf J$ est linéaire sur chaque triangle, toute règle l'intègre exactement : quel que soit le degré, les moments sur les deux triangles de l'arête $n$ ont pour somme $\\int I_n\\mathbf f_n\\,dS = \\ell_n I_n(\\mathbf r_n^{c-} - \\mathbf r_n^{c+})$. Ce que la règle approche, c'est la variation du noyau sur le triangle, ici la phase $e^{jk\\hat{\\mathbf r}\\cdot\\mathbf r'}$ : l'erreur est en $O\\big((kh)^{p+1}\\big)$ pour une règle de degré $p$ et des triangles de taille $h$. Le degré par défaut est 5, avec 7 nœuds par triangle (`DEFAULT_QUADRATURE_ORDER`) ; la {numref}`fig-rf-models` montre ce qu'il laisse."
+
+#, python-brace-format
+msgid "The MATLAB code of {footcite:t}`makarov2002`, and this solver until December 2026, put one dipole per RWG function at the middle of its two centroids:"
+msgstr "Le code MATLAB de {footcite:t}`makarov2002`, et ce solveur jusqu'en décembre 2026, plaçaient un dipôle par fonction RWG au milieu de ses deux centroïdes :"
 
 #, python-brace-format
 msgid ""
@@ -200,84 +219,121 @@ msgstr ""
 "\\qquad\n"
 "\\mathbf r_n = \\tfrac12\\left(\\mathbf r_n^{c+} + \\mathbf r_n^{c-}\\right)."
 
-#, python-brace-format
-msgid "The moment is exact: $\\int\\mathbf f_n\\,dS = \\ell_n(\\mathbf r_n^{c-} - \\mathbf r_n^{c+})$. What the model approximates is the phase: all the current of $\\mathbf f_n$ radiates from the single point $\\mathbf r_n$."
-msgstr "Le moment est exact : $\\int\\mathbf f_n\\,dS = \\ell_n(\\mathbf r_n^{c-} - \\mathbf r_n^{c+})$. Ce que le modèle approche, c'est la phase : tout le courant de $\\mathbf f_n$ rayonne depuis le seul point $\\mathbf r_n$."
+#, python-brace-format, python-format
+msgid "The moment is exact, but all the current of $\\mathbf f_n$ radiates from the single point $\\mathbf r_n$. This overestimates the radiated power by $O\\big((kd)^2\\big)$, $d = |\\mathbf r_n^{c-} - \\mathbf r_n^{c+}|$: by 1 % to 6 % on strips meshed with $\\lambda/14$ to $\\lambda/8$ cells, and the efficiency printed by `efield2`, capped at 100 %, hid it. The model was removed in favour of {eq}`eq-rf-elements`."
+msgstr "Le moment est exact, mais tout le courant de $\\mathbf f_n$ rayonne depuis le seul point $\\mathbf r_n$. Cela surestime la puissance rayonnée en $O\\big((kd)^2\\big)$, $d = |\\mathbf r_n^{c-} - \\mathbf r_n^{c+}|$ : de 1 % à 6 % sur des rubans maillés avec des mailles de $\\lambda/14$ à $\\lambda/8$, et le rendement affiché par `efield2`, plafonné à 100 %, le masquait. Ce modèle a été supprimé au profit de {eq}`eq-rf-elements`."
+
+msgid "Fields at a finite distance (`efield1` to `efield3`)"
+msgstr "Champs à distance finie (`efield1` à `efield3`)"
 
 #, python-brace-format
-msgid "`point_field.radiated_scattered_field_at_a_point` then sums the **complete** fields of these dipoles (near, intermediate and far terms) at the observation point $\\mathbf r$. With $\\mathbf R = \\mathbf r - \\mathbf r_n$, $R = |\\mathbf R|$, $C = \\frac{1}{R^2}\\big(1 + \\frac{1}{jkR}\\big)$ and $\\mathbf M = \\frac{\\mathbf R\\cdot\\mathbf m_n}{R^2}\\,\\mathbf R$:"
-msgstr "`point_field.radiated_scattered_field_at_a_point` somme ensuite les champs **complets** de ces dipôles (termes proche, intermédiaire et lointain) au point d'observation $\\mathbf r$. Avec $\\mathbf R = \\mathbf r - \\mathbf r_n$, $R = |\\mathbf R|$, $C = \\frac{1}{R^2}\\big(1 + \\frac{1}{jkR}\\big)$ et $\\mathbf M = \\frac{\\mathbf R\\cdot\\mathbf m_n}{R^2}\\,\\mathbf R$ :"
+msgid "`point_field.radiated_scattered_field_at_a_point` sums the **complete** fields of the current elements (near, intermediate and far terms) at the observation point $\\mathbf r$. With $\\mathbf R = \\mathbf r - \\mathbf r_q$, $R = |\\mathbf R|$, $C = \\frac{1}{R^2}\\big(1 + \\frac{1}{jkR}\\big)$ and $\\mathbf M = \\frac{\\mathbf R\\cdot\\mathbf m_q}{R^2}\\,\\mathbf R$:"
+msgstr "`point_field.radiated_scattered_field_at_a_point` somme les champs **complets** des éléments de courant (termes proche, intermédiaire et lointain) au point d'observation $\\mathbf r$. Avec $\\mathbf R = \\mathbf r - \\mathbf r_q$, $R = |\\mathbf R|$, $C = \\frac{1}{R^2}\\big(1 + \\frac{1}{jkR}\\big)$ et $\\mathbf M = \\frac{\\mathbf R\\cdot\\mathbf m_q}{R^2}\\,\\mathbf R$ :"
 
 #, python-brace-format
 msgid ""
 "\\begin{aligned}\n"
-"\\mathbf H_n &= \\frac{jk}{4\\pi}\\,(\\mathbf m_n\\times\\mathbf R)\\,C\\,e^{-jkR},\\\\\n"
-"\\mathbf E_n &= \\frac{\\eta_0}{4\\pi}\\Big[(\\mathbf M - \\mathbf m_n)\\Big(\\frac{jk}{R} + C\\Big) + 2\\,\\mathbf M\\,C\\Big]e^{-jkR}.\n"
+"\\mathbf H_q &= \\frac{jk}{4\\pi}\\,(\\mathbf m_q\\times\\mathbf R)\\,C\\,e^{-jkR},\\\\\n"
+"\\mathbf E_q &= \\frac{\\eta_0}{4\\pi}\\Big[(\\mathbf M - \\mathbf m_q)\\Big(\\frac{jk}{R} + C\\Big) + 2\\,\\mathbf M\\,C\\Big]e^{-jkR}.\n"
 "\\end{aligned}"
 msgstr ""
 "\\begin{aligned}\n"
-"\\mathbf H_n &= \\frac{jk}{4\\pi}\\,(\\mathbf m_n\\times\\mathbf R)\\,C\\,e^{-jkR},\\\\\n"
-"\\mathbf E_n &= \\frac{\\eta_0}{4\\pi}\\Big[(\\mathbf M - \\mathbf m_n)\\Big(\\frac{jk}{R} + C\\Big) + 2\\,\\mathbf M\\,C\\Big]e^{-jkR}.\n"
+"\\mathbf H_q &= \\frac{jk}{4\\pi}\\,(\\mathbf m_q\\times\\mathbf R)\\,C\\,e^{-jkR},\\\\\n"
+"\\mathbf E_q &= \\frac{\\eta_0}{4\\pi}\\Big[(\\mathbf M - \\mathbf m_q)\\Big(\\frac{jk}{R} + C\\Big) + 2\\,\\mathbf M\\,C\\Big]e^{-jkR}.\n"
 "\\end{aligned}"
 
-msgid "Far away only the $jk/R$ term survives and $\\mathbf E_n$ tends to {eq}`eq-rf-farfield` with $\\mathbf N = \\mathbf m_n\\,e^{jk\\hat{\\mathbf r}\\cdot\\mathbf r_n}$. `dipole_parameters.compute_e_h_field` adds the contributions of all the edges and returns $\\mathbf E$, $\\mathbf H$, the time-averaged Poynting vector $\\mathbf S = \\tfrac12\\mathrm{Re}\\{\\mathbf E\\times\\mathbf H^*\\}$, $w = |\\mathbf S|$ and $u = |\\mathbf r|^2 w$."
-msgstr "Loin de l'antenne, seul le terme en $jk/R$ subsiste et $\\mathbf E_n$ tend vers {eq}`eq-rf-farfield` avec $\\mathbf N = \\mathbf m_n\\,e^{jk\\hat{\\mathbf r}\\cdot\\mathbf r_n}$. `dipole_parameters.compute_e_h_field` additionne les contributions de toutes les arêtes et renvoie $\\mathbf E$, $\\mathbf H$, le vecteur de Poynting moyen $\\mathbf S = \\tfrac12\\mathrm{Re}\\{\\mathbf E\\times\\mathbf H^*\\}$, $w = |\\mathbf S|$ et $u = |\\mathbf r|^2 w$."
+msgid "Far away only the $jk/R$ term survives and the sum tends to {eq}`eq-rf-farfield` with $\\mathbf N = \\sum_q \\mathbf m_q\\,e^{jk\\hat{\\mathbf r}\\cdot\\mathbf r_q}$. `dipole_parameters.compute_e_h_field` adds the contributions of all the elements and returns $\\mathbf E$, $\\mathbf H$, the time-averaged Poynting vector $\\mathbf S = \\tfrac12\\mathrm{Re}\\{\\mathbf E\\times\\mathbf H^*\\}$, $w = |\\mathbf S|$ and $u = |\\mathbf r|^2 w$. The functions of `efield1` to `efield3` take the degree of the rule as `quadrature_order` (default 5)."
+msgstr "Loin de l'antenne, seul le terme en $jk/R$ subsiste et la somme tend vers {eq}`eq-rf-farfield` avec $\\mathbf N = \\sum_q \\mathbf m_q\\,e^{jk\\hat{\\mathbf r}\\cdot\\mathbf r_q}$. `dipole_parameters.compute_e_h_field` additionne les contributions de tous les éléments et renvoie $\\mathbf E$, $\\mathbf H$, le vecteur de Poynting moyen $\\mathbf S = \\tfrac12\\mathrm{Re}\\{\\mathbf E\\times\\mathbf H^*\\}$, $w = |\\mathbf S|$ et $u = |\\mathbf r|^2 w$. Les fonctions d'`efield1` à `efield3` prennent le degré de la règle en argument `quadrature_order` (5 par défaut)."
 
 #, python-brace-format
-msgid "**`efield1`** prints these quantities at one point (`calculate_electric_magnetic_field_at_point`), and the $\\theta$, $\\phi$, RHCP and LHCP components with the axial ratio (`analyze_point_fields_polarization`). In scattering mode it also prints the RCS, `efield1.compute_rcs`: $\\sigma = 4\\pi|\\mathbf r|^2|\\mathbf E^s|^2/|\\mathbf E_0|^2$, i.e. {eq}`eq-rf-rcs` at a finite distance, with $\\mathbf E_0$ the `polarization` vector given to `scattering_algorithm` (which uses it as is, without normalising it). The result therefore does not depend on the amplitude chosen for the incident wave."
-msgstr "**`efield1`** affiche ces grandeurs en un point (`calculate_electric_magnetic_field_at_point`), ainsi que les composantes $\\theta$, $\\phi$, RHCP et LHCP avec le rapport axial (`analyze_point_fields_polarization`). En mode diffraction, il affiche aussi la SER, `efield1.compute_rcs` : $\\sigma = 4\\pi|\\mathbf r|^2|\\mathbf E^s|^2/|\\mathbf E_0|^2$, c'est-à-dire {eq}`eq-rf-rcs` à distance finie, avec $\\mathbf E_0$ le vecteur `polarization` donné à `scattering_algorithm` (qui l'utilise tel quel, sans le normaliser). Le résultat ne dépend donc pas de l'amplitude choisie pour l'onde incidente."
+msgid "**`efield1`** prints these quantities at one point and returns $\\mathbf E$ and $\\mathbf H$ (`calculate_electric_magnetic_field_at_point`); it also gives the $\\theta$, $\\phi$, RHCP and LHCP components with the axial ratio (`analyze_point_fields_polarization`). In scattering mode it prints the RCS, `efield1.compute_rcs`: $\\sigma = 4\\pi|\\mathbf r|^2|\\mathbf E^s|^2/|\\mathbf E_0|^2$, i.e. {eq}`eq-rf-rcs` at a finite distance, with $\\mathbf E_0$ the `polarization` vector given to `scattering_algorithm` (which uses it as is, without normalising it). The result therefore does not depend on the amplitude chosen for the incident wave."
+msgstr "**`efield1`** affiche ces grandeurs en un point et renvoie $\\mathbf E$ et $\\mathbf H$ (`calculate_electric_magnetic_field_at_point`) ; il donne aussi les composantes $\\theta$, $\\phi$, RHCP et LHCP avec le rapport axial (`analyze_point_fields_polarization`). En mode diffraction, il affiche la SER, `efield1.compute_rcs` : $\\sigma = 4\\pi|\\mathbf r|^2|\\mathbf E^s|^2/|\\mathbf E_0|^2$, c'est-à-dire {eq}`eq-rf-rcs` à distance finie, avec $\\mathbf E_0$ le vecteur `polarization` donné à `scattering_algorithm` (qui l'utilise tel quel, sans le normaliser). Le résultat ne dépend donc pas de l'amplitude choisie pour l'onde incidente."
 
-msgid "**`efield2`** (`radiation_intensity_distribution_over_sphere_surface`) works on a sphere of **radius 100 m** centred at the origin: the unit sphere of `gmsh_function.create_hollow_sphere` (10 296 triangles), scaled by 100 in `load_or_create_hollow_sphere`. With $\\mathbf c_t$ and $A_t$ the centroid and area of sphere triangle $t$:"
-msgstr "**`efield2`** (`radiation_intensity_distribution_over_sphere_surface`) travaille sur une sphère de **rayon 100 m** centrée à l'origine : la sphère unité de `gmsh_function.create_hollow_sphere` (10 296 triangles), multipliée par 100 dans `load_or_create_hollow_sphere`. Avec $\\mathbf c_t$ et $A_t$ le centroïde et l'aire du triangle $t$ de la sphère :"
+msgid "**`efield2`** (`radiation_intensity_distribution_over_sphere_surface`) draws the pattern on a sphere of **radius 100 m** centred at the origin: the unit sphere of `gmsh_function.create_hollow_sphere` (10 296 triangles), scaled by 100 in `load_or_create_hollow_sphere`. With $\\mathbf c_t$ the centroid of sphere triangle $t$, the maximum directivity is"
+msgstr "**`efield2`** (`radiation_intensity_distribution_over_sphere_surface`) trace le diagramme sur une sphère de **rayon 100 m** centrée à l'origine : la sphère unité de `gmsh_function.create_hollow_sphere` (10 296 triangles), multipliée par 100 dans `load_or_create_hollow_sphere`. Avec $\\mathbf c_t$ le centroïde du triangle $t$ de la sphère, la directivité maximale vaut"
 
-msgid ""
-"P_\\mathrm{rad} \\approx \\sum_t |\\mathbf S(\\mathbf c_t)|\\,A_t,\n"
-"\\qquad\n"
-"D_\\mathrm{max} \\approx \\frac{4\\pi\\,\\max_t |\\mathbf c_t|^2\\,|\\mathbf S(\\mathbf c_t)|}{P_\\mathrm{rad}} ."
-msgstr ""
-"P_\\mathrm{rad} \\approx \\sum_t |\\mathbf S(\\mathbf c_t)|\\,A_t,\n"
-"\\qquad\n"
-"D_\\mathrm{max} \\approx \\frac{4\\pi\\,\\max_t |\\mathbf c_t|^2\\,|\\mathbf S(\\mathbf c_t)|}{P_\\mathrm{rad}} ."
+msgid "D_\\mathrm{max} \\approx \\frac{4\\pi\\,\\max_t |\\mathbf c_t|^2\\,|\\mathbf S(\\mathbf c_t)|}{P_\\mathrm{rad}},"
+msgstr "D_\\mathrm{max} \\approx \\frac{4\\pi\\,\\max_t |\\mathbf c_t|^2\\,|\\mathbf S(\\mathbf c_t)|}{P_\\mathrm{rad}},"
 
 #, python-brace-format
-msgid "The value is printed and saved (`gainLinear` in `path.mat_gain_power`) as **\"Gain\"**, but it is normalised by $P_\\mathrm{rad}$: it is the **directivity**. The 3D pattern is drawn from the same quantity at the sphere vertices, in dB."
-msgstr "La valeur est affichée et enregistrée (`gainLinear` dans `path.mat_gain_power`) comme **« Gain »**, mais elle est normalisée par $P_\\mathrm{rad}$ : c'est la **directivité**. Le diagramme 3D est tracé à partir de la même grandeur aux sommets de la sphère, en dB."
+msgid "with $P_\\mathrm{rad}$ from `far_field.radiated_power` ({eq}`eq-rf-prad-gl` below), not from the sphere mesh. The value is printed and saved (`gainLinear` in `path.mat_gain_power`) as **\"Gain\"**, but it is normalised by $P_\\mathrm{rad}$: it is the **directivity**. The 3D pattern is drawn from the same quantity at the sphere vertices, in dB."
+msgstr "avec $P_\\mathrm{rad}$ tirée de `far_field.radiated_power` ({eq}`eq-rf-prad-gl` ci-dessous), et non du maillage de la sphère. La valeur est affichée et enregistrée (`gainLinear` dans `path.mat_gain_power`) comme **« Gain »**, mais elle est normalisée par $P_\\mathrm{rad}$ : c'est la **directivité**. Le diagramme 3D est tracé à partir de la même grandeur aux sommets de la sphère, en dB."
 
 #, python-brace-format
-msgid "**The efficiency** printed by `efield2.compute_antenna_efficiency_metrics` is $\\min(P_\\mathrm{rad}/P_\\mathrm{in},\\,1)$, with $P_\\mathrm{rad}$ from {eq}`eq-rf-efield2` and $P_\\mathrm{in} = \\tfrac12\\mathrm{Re}\\{V^\\mathsf T I^*\\}$ from the port results ({doc}`excitations`). A warning is printed above 101 %. The consequences for lossy antennas are discussed in {doc}`lossy-conductors`."
-msgstr "**Le rendement** affiché par `efield2.compute_antenna_efficiency_metrics` vaut $\\min(P_\\mathrm{rad}/P_\\mathrm{in},\\,1)$, avec $P_\\mathrm{rad}$ tiré de {eq}`eq-rf-efield2` et $P_\\mathrm{in} = \\tfrac12\\mathrm{Re}\\{V^\\mathsf T I^*\\}$ tiré des résultats des ports ({doc}`excitations`). Un avertissement est affiché au-delà de 101 %. Les conséquences pour les antennes à pertes sont discutées dans {doc}`lossy-conductors`."
+msgid "**The efficiency** printed by `efield2.compute_antenna_efficiency_metrics` is $P_\\mathrm{rad}/P_\\mathrm{in}$, with $P_\\mathrm{in} = \\tfrac12\\mathrm{Re}\\{V^\\mathsf T I^*\\}$ from the port results ({doc}`excitations`). It is not clipped: for a perfect conductor it is 1 to the accuracy of {eq}`eq-rf-elements` (better than $10^{-6}$ with $\\lambda/8$ cells), and a warning is printed above $1 + 10^{-3}$. The case of lossy antennas is discussed in {doc}`lossy-conductors`."
+msgstr "**Le rendement** affiché par `efield2.compute_antenna_efficiency_metrics` vaut $P_\\mathrm{rad}/P_\\mathrm{in}$, avec $P_\\mathrm{in} = \\tfrac12\\mathrm{Re}\\{V^\\mathsf T I^*\\}$ tiré des résultats des ports ({doc}`excitations`). Il n'est pas écrêté : pour un conducteur parfait il vaut 1 à la précision de {eq}`eq-rf-elements` près (mieux que $10^{-6}$ avec des mailles de $\\lambda/8$), et un avertissement est affiché au-delà de $1 + 10^{-3}$. Le cas des antennes à pertes est discuté dans {doc}`lossy-conductors`."
 
 #, python-brace-format
 msgid "**Circular polarisation.** `efield2.polar_circular_gain_distribution_over_sphere` (aliases `display_rhcp_gain`, `display_lhcp_gain`) and `efield3.antenna_circular_directivity_pattern` compute $4\\pi U_\\mathrm{R,L}/P_\\mathrm{rad}$ with {eq}`eq-rf-cp` (`dipole_parameters.compute_circular_components`), labelled \"Gain (dBic)\" or \"Directivity (dBic)\": they are partial directivities. The formulas follow the IEEE convention: a pure RHCP wave has $\\arg E_\\phi - \\arg E_\\theta = -90°$."
 msgstr "**Polarisation circulaire.** `efield2.polar_circular_gain_distribution_over_sphere` (alias `display_rhcp_gain`, `display_lhcp_gain`) et `efield3.antenna_circular_directivity_pattern` calculent $4\\pi U_\\mathrm{R,L}/P_\\mathrm{rad}$ avec {eq}`eq-rf-cp` (`dipole_parameters.compute_circular_components`), étiquetés « Gain (dBic) » ou « Directivity (dBic) » : ce sont des directivités partielles. Les formules suivent la convention IEEE : une onde RHCP pure a $\\arg E_\\phi - \\arg E_\\theta = -90°$."
 
 #, python-brace-format
-msgid "**`efield3`** draws two cuts at $r$ = 100 m, normalised by the $P_\\mathrm{rad}$ that `efield2` saved (so `efield2` must run first). `antenna_directivity_pattern`: the $yz$ plane ($\\phi = 90°$), against the angle from the $+y$ axis, and the $xy$ plane ($\\theta = 90°$), against $\\phi$. `antenna_circular_directivity_pattern`: the $yz$ plane ($\\phi = 90°$) and the $xz$ plane ($\\phi = 0°$), against the angle from the $+y$ and $+x$ axis respectively."
-msgstr "**`efield3`** trace deux coupes à $r$ = 100 m, normalisées par la $P_\\mathrm{rad}$ enregistrée par `efield2` (`efield2` doit donc être exécuté d'abord). `antenna_directivity_pattern` : le plan $yz$ ($\\phi = 90°$), en fonction de l'angle compté depuis l'axe $+y$, et le plan $xy$ ($\\theta = 90°$), en fonction de $\\phi$. `antenna_circular_directivity_pattern` : le plan $yz$ ($\\phi = 90°$) et le plan $xz$ ($\\phi = 0°$), en fonction de l'angle compté respectivement depuis l'axe $+y$ et l'axe $+x$."
-
-msgid "**Characteristic modes.** `cma.modal_farfield.compute_modal_farfield` uses the same dipole model and the same sphere for the directivity of one mode."
-msgstr "**Modes caractéristiques.** `cma.modal_farfield.compute_modal_farfield` utilise le même modèle dipolaire et la même sphère pour la directivité d'un mode."
-
-msgid "The exact radiation integral (`harmolab/optim/farfield.py`)"
-msgstr "L'intégrale de rayonnement exacte (`harmolab/optim/farfield.py`)"
+msgid "**`efield3`** draws two cuts at $r$ = 100 m, normalised by the $P_\\mathrm{rad}$ that `efield2` saved (so `efield2` must run first). `antenna_directivity_pattern`: the $yz$ plane ($\\phi = 90°$), against the angle from the $+y$ axis, and the $xy$ plane ($\\theta = 90°$), against $\\phi$; it returns the two cuts in dB. `antenna_circular_directivity_pattern`: the $yz$ plane ($\\phi = 90°$) and the $xz$ plane ($\\phi = 0°$), against the angle from the $+y$ and $+x$ axis respectively."
+msgstr "**`efield3`** trace deux coupes à $r$ = 100 m, normalisées par la $P_\\mathrm{rad}$ enregistrée par `efield2` (`efield2` doit donc être exécuté d'abord). `antenna_directivity_pattern` : le plan $yz$ ($\\phi = 90°$), en fonction de l'angle compté depuis l'axe $+y$, et le plan $xy$ ($\\theta = 90°$), en fonction de $\\phi$ ; il renvoie les deux coupes en dB. `antenna_circular_directivity_pattern` : le plan $yz$ ($\\phi = 90°$) et le plan $xz$ ($\\phi = 0°$), en fonction de l'angle compté respectivement depuis l'axe $+y$ et l'axe $+x$."
 
 #, python-brace-format
-msgid "`RadiationOperator(points, triangles, edges, frequency, quad_order=7)` evaluates $\\mathbf n_n$ in {eq}`eq-rf-farfield` with a Gauss–Dunavant rule on each triangle ({doc}`numerical-integration`), so the phase is integrated instead of being sampled at one point. `intensity` gives $U_\\theta$ and $U_\\phi$ of {eq}`eq-rf-intensity`. `radiated_power_sphere` integrates $U$ with Gauss–Legendre nodes in $\\cos\\theta$ and the trapezoid rule in $\\phi$, on a grid sized from $ka$ ($a$ the radius of the mesh about its centroid): enough to integrate $|\\mathbf N|^2$ to rounding error. It uses the constants $\\varepsilon_0$, $\\mu_0$ of `calculate_z_matrice`, so its $P_\\mathrm{rad}$ can be compared with {eq}`eq-rf-prad-r` to machine precision. The reduced multiport model uses it for its far-field objectives ({doc}`reduced-multiport`)."
-msgstr "`RadiationOperator(points, triangles, edges, frequency, quad_order=7)` évalue $\\mathbf n_n$ dans {eq}`eq-rf-farfield` avec une règle de Gauss–Dunavant sur chaque triangle ({doc}`numerical-integration`) : la phase est intégrée au lieu d'être échantillonnée en un point. `intensity` donne $U_\\theta$ et $U_\\phi$ de {eq}`eq-rf-intensity`. `radiated_power_sphere` intègre $U$ avec des nœuds de Gauss–Legendre en $\\cos\\theta$ et la méthode des trapèzes en $\\phi$, sur une grille dimensionnée à partir de $ka$ ($a$ le rayon du maillage autour de son centroïde) : assez pour intégrer $|\\mathbf N|^2$ à l'arrondi près. Il utilise les constantes $\\varepsilon_0$, $\\mu_0$ de `calculate_z_matrice`, si bien que sa $P_\\mathrm{rad}$ peut être comparée à {eq}`eq-rf-prad-r` à la précision machine. Le modèle multiport réduit s'en sert pour ses objectifs de champ lointain ({doc}`reduced-multiport`)."
+msgid "**Characteristic modes.** `cma.modal_farfield.compute_modal_farfield(points, triangles, edges, …)` uses the same current elements, the same sphere and the same $P_\\mathrm{rad}$ for the directivity of one mode."
+msgstr "**Modes caractéristiques.** `cma.modal_farfield.compute_modal_farfield(points, triangles, edges, …)` utilise les mêmes éléments de courant, la même sphère et la même $P_\\mathrm{rad}$ pour la directivité d'un mode."
 
-msgid "How close are the two? A check"
-msgstr "À quel point les deux sont-ils proches ? Une vérification"
-
-#, python-brace-format
-msgid "The centre-fed strip of {doc}`excitations` (75 MHz, 2 m × 5 cm, gap 50 mm) was solved on five meshes and its radiated power computed four ways: {eq}`eq-rf-prad-r` as the reference, the exact radiation integral, and the dipole model integrated either as `efield2` does or on an accurate Gauss–Legendre sphere."
-msgstr "Le ruban alimenté au centre de {doc}`excitations` (75 MHz, 2 m × 5 cm, gap de 50 mm) a été résolu sur cinq maillages et sa puissance rayonnée calculée de quatre façons : {eq}`eq-rf-prad-r` comme référence, l'intégrale de rayonnement exacte, et le modèle dipolaire intégré soit comme le fait `efield2`, soit sur une sphère de Gauss–Legendre précise."
-
-msgid "Left, two directivity curves of a strip dipole against the angle from the z axis; they overlap down to about minus 20 dBi. Right, relative difference of four radiated-power estimates against the number of triangles, on log axes: the port power and the exact integral stay between 1e-16 and 1e-13, the dipole model levels off near 2e-4 on a Gauss sphere and near 6e-4 on the efield2 sphere."
-msgstr "À gauche, deux courbes de directivité d'un dipôle ruban en fonction de l'angle compté depuis l'axe z ; elles se superposent jusqu'à environ moins 20 dBi. À droite, écart relatif de quatre estimations de la puissance rayonnée en fonction du nombre de triangles, en axes logarithmiques : la puissance du port et l'intégrale exacte restent entre 1e-16 et 1e-13, le modèle dipolaire plafonne près de 2e-4 sur une sphère de Gauss et près de 6e-4 sur la sphère d'efield2."
+msgid "The far field (`efield/far_field.py`)"
+msgstr "Le champ lointain (`efield/far_field.py`)"
 
 #, python-brace-format
-msgid "(a) Directivity in the $xz$ plane (the plane of the strip axis), 164 triangles: exact radiation integral and dipole model at $r$ = 100 m normalised as `efield2` does. Peak 1.6573 (2.19 dBi) exact against 1.6560; within 20 dB of the peak the curves differ by at most 0.004 dB, more in the null along the strip. (b) Relative difference of each estimate of $P_\\mathrm{rad}$ from $\\tfrac12 I^\\mathsf H R I$. [Generated by `documentation/figure_notebooks/theory_radiated_fields.ipynb` on solver commit `72fb8c6`; all values in `radiated_fields.json`. Click to enlarge.]{.mom-provenance}"
-msgstr "(a) Directivité dans le plan $xz$ (le plan de l'axe du ruban), 164 triangles : intégrale de rayonnement exacte et modèle dipolaire à $r$ = 100 m normalisé comme le fait `efield2`. Maximum 1.6573 (2.19 dBi) exact contre 1.6560 ; à moins de 20 dB du maximum, les courbes diffèrent d'au plus 0.004 dB, davantage dans le zéro le long du ruban. (b) Écart relatif de chaque estimation de $P_\\mathrm{rad}$ par rapport à $\\tfrac12 I^\\mathsf H R I$. [Généré par `documentation/figure_notebooks/theory_radiated_fields.ipynb` au commit du solveur `72fb8c6` ; toutes les valeurs dans `radiated_fields.json`. Cliquez pour agrandir.]{.mom-provenance}"
+msgid "`far_field_vectors` evaluates the limit of {eq}`eq-rf-dipole-fields` for $r\\to\\infty$, without an observation sphere:"
+msgstr "`far_field_vectors` évalue la limite de {eq}`eq-rf-dipole-fields` pour $r\\to\\infty$, sans sphère d'observation :"
+
+msgid ""
+"\\mathbf F(\\hat{\\mathbf r}) = \\lim_{r\\to\\infty} r\\,e^{jkr}\\,\\mathbf E\n"
+"= \\frac{jk\\eta_0}{4\\pi}\\sum_q\\Big[(\\hat{\\mathbf r}\\cdot\\mathbf m_q)\\,\\hat{\\mathbf r} - \\mathbf m_q\\Big]\n"
+"e^{jk\\hat{\\mathbf r}\\cdot\\mathbf r_q},\n"
+"\\qquad\n"
+"U = \\frac{|\\mathbf F|^2}{2\\eta_0}."
+msgstr ""
+"\\mathbf F(\\hat{\\mathbf r}) = \\lim_{r\\to\\infty} r\\,e^{jkr}\\,\\mathbf E\n"
+"= \\frac{jk\\eta_0}{4\\pi}\\sum_q\\Big[(\\hat{\\mathbf r}\\cdot\\mathbf m_q)\\,\\hat{\\mathbf r} - \\mathbf m_q\\Big]\n"
+"e^{jk\\hat{\\mathbf r}\\cdot\\mathbf r_q},\n"
+"\\qquad\n"
+"U = \\frac{|\\mathbf F|^2}{2\\eta_0}."
+
+msgid "`radiated_power` integrates $U$ over the sphere. The elements are first moved by their mean position ($|\\mathbf F|$ does not change); with $a$ the largest distance of an element from it, $L = \\lceil ka\\rceil + 10$, the rule takes the $L+1$ Gauss–Legendre nodes $u_i$, weights $\\omega_i$, in $u = \\cos\\theta$ and $2L+2$ equally spaced angles $\\phi_j$:"
+msgstr "`radiated_power` intègre $U$ sur la sphère. Les éléments sont d'abord translatés de leur position moyenne ($|\\mathbf F|$ ne change pas) ; avec $a$ la plus grande distance d'un élément à celle-ci et $L = \\lceil ka\\rceil + 10$, la règle prend les $L+1$ nœuds de Gauss–Legendre $u_i$, de poids $\\omega_i$, en $u = \\cos\\theta$ et $2L+2$ angles $\\phi_j$ régulièrement espacés :"
+
+#, python-brace-format
+msgid ""
+"P_\\mathrm{rad} \\simeq \\frac{2\\pi}{2L+2}\\sum_{i=1}^{L+1}\\sum_{j=1}^{2L+2}\\omega_i\\,\n"
+"U(\\arccos u_i,\\,\\phi_j)."
+msgstr ""
+"P_\\mathrm{rad} \\simeq \\frac{2\\pi}{2L+2}\\sum_{i=1}^{L+1}\\sum_{j=1}^{2L+2}\\omega_i\\,\n"
+"U(\\arccos u_i,\\,\\phi_j)."
+
+#, python-brace-format
+msgid "It is exact for polynomials of degree $2L+1$ in $u$ and for $e^{jm\\phi}$, $|m|\\le 2L+1$, i.e. for $|\\mathbf F|^2$ when the field is band-limited to degree $L$, as the field of currents inside a sphere of radius $a$ is, up to a tail past $ka$ that the margin of 10 makes negligible. The poles are not nodes, so the angular basis is never needed there."
+msgstr "Elle est exacte pour les polynômes de degré $2L+1$ en $u$ et pour $e^{jm\\phi}$, $|m|\\le 2L+1$, donc pour $|\\mathbf F|^2$ lorsque le champ est à bande limitée au degré $L$, comme l'est le champ de courants contenus dans une sphère de rayon $a$, à une queue près au-delà de $ka$ que la marge de 10 rend négligeable. Les pôles ne sont pas des nœuds, si bien que la base angulaire n'y est jamais nécessaire."
+
+#, python-brace-format
+msgid "`far_field_pattern(path)` reads a solved radiation problem and returns a `FarFieldPattern`: $F_\\theta$ and $F_\\phi$ on a 2° grid and on the three principal cuts at 0.5°, with $P_\\mathrm{rad}$ from {eq}`eq-rf-prad-gl`. The Qt interface computes its far-field results with it."
+msgstr "`far_field_pattern(path)` lit un problème de rayonnement résolu et renvoie un `FarFieldPattern` : $F_\\theta$ et $F_\\phi$ sur une grille de 2° et sur les trois coupes principales à 0.5°, avec $P_\\mathrm{rad}$ tirée de {eq}`eq-rf-prad-gl`. L'interface Qt calcule ses résultats de champ lointain avec elle."
+
+msgid "The radiation operator of the reduced multiport model (`optim/farfield.py`)"
+msgstr "L'opérateur de rayonnement du modèle multiport réduit (`optim/farfield.py`)"
+
+#, python-brace-format
+msgid "`RadiationOperator(points, triangles, edges, frequency, quad_order=7)` is an independent implementation of the same integral, written for the reduced multiport model ({doc}`reduced-multiport`): it keeps $\\mathbf n_n(\\hat{\\mathbf r})$ of {eq}`eq-rf-farfield` edge by edge, so that a far-field objective is a quadratic form in the port voltages. `intensity` gives $U_\\theta$ and $U_\\phi$ of {eq}`eq-rf-intensity`; `radiated_power_sphere` integrates $U$ with Gauss–Legendre nodes in $\\cos\\theta$ and the trapezoid rule in $\\phi$, on a grid sized from $ka$. It uses the constants $\\varepsilon_0$, $\\mu_0$ of `calculate_z_matrice`, so its $P_\\mathrm{rad}$ can be compared with {eq}`eq-rf-prad-r` to machine precision."
+msgstr "`RadiationOperator(points, triangles, edges, frequency, quad_order=7)` est une implémentation indépendante de la même intégrale, écrite pour le modèle multiport réduit ({doc}`reduced-multiport`) : il garde $\\mathbf n_n(\\hat{\\mathbf r})$ de {eq}`eq-rf-farfield` arête par arête, pour qu'un objectif de champ lointain soit une forme quadratique des tensions de port. `intensity` donne $U_\\theta$ et $U_\\phi$ de {eq}`eq-rf-intensity` ; `radiated_power_sphere` intègre $U$ avec des nœuds de Gauss–Legendre en $\\cos\\theta$ et la méthode des trapèzes en $\\phi$, sur une grille dimensionnée à partir de $ka$. Il utilise les constantes $\\varepsilon_0$, $\\mu_0$ de `calculate_z_matrice`, si bien que sa $P_\\mathrm{rad}$ peut être comparée à {eq}`eq-rf-prad-r` à la précision machine."
+
+msgid "How accurate is it? A check"
+msgstr "Quelle précision ? Une vérification"
+
+#, python-brace-format
+msgid "The centre-fed strip of {doc}`excitations` (75 MHz, 2 m × 5 cm, gap 50 mm) was solved on five meshes. The far field was computed with rules of degree 1 to 7 and compared with degree 11, and the radiated power was computed from the far field and compared with {eq}`eq-rf-prad-r`."
+msgstr "Le ruban alimenté au centre de {doc}`excitations` (75 MHz, 2 m × 5 cm, gap de 50 mm) a été résolu sur cinq maillages. Le champ lointain a été calculé avec des règles de degré 1 à 7 et comparé au degré 11, et la puissance rayonnée a été calculée à partir du champ lointain et comparée à {eq}`eq-rf-prad-r`."
+
+msgid "Left, the largest difference of the far-field intensity from the degree-11 rule, relative to its maximum, against the degree of the rule, for five meshes; it falls from about 4e-4 at degree 1 to 1e-8 at degree 3 and 1e-13 at degree 5 on all but the coarsest mesh. Right, relative difference of five radiated-power estimates from one half of I^H R I against the number of triangles, on log axes: the port power stays near 1e-15, the far field of degree 5 and the radiation operator of degree 7 between 1e-14 and 3e-11, degree 3 near 5e-9 and degree 1 near 1.7e-4."
+msgstr "À gauche, le plus grand écart de l'intensité de champ lointain à celle de la règle de degré 11, rapporté à son maximum, en fonction du degré de la règle, pour cinq maillages ; il passe d'environ 4e-4 au degré 1 à 1e-8 au degré 3 et 1e-13 au degré 5 sur tous les maillages sauf le plus grossier. À droite, l'écart relatif de cinq estimations de la puissance rayonnée à la moitié de I^H R I en fonction du nombre de triangles, en axes logarithmiques : la puissance du port reste vers 1e-15, le champ lointain de degré 5 et l'opérateur de rayonnement de degré 7 entre 1e-14 et 3e-11, le degré 3 vers 5e-9 et le degré 1 vers 1.7e-4."
+
+#, python-brace-format
+msgid "(a) Largest difference of the far-field intensity from that of the degree-11 rule, over a 2° × 4° grid of directions, relative to its maximum, against the degree of the Dunavant rule. (b) Relative difference of each estimate of $P_\\mathrm{rad}$ from $\\tfrac12 I^\\mathsf H R I$: the input power of the port, `far_field.radiated_power` with rules of degree 1, 3 and 5, and `RadiationOperator` (degree 7). [Generated by `documentation/figure_notebooks/theory_radiated_fields.ipynb` on solver commit `fec0049`; all values in `radiated_fields.json`. Click to enlarge.]{.mom-provenance}"
+msgstr "(a) Plus grand écart de l'intensité de champ lointain à celle de la règle de degré 11, sur une grille de directions de 2° × 4°, rapporté à son maximum, en fonction du degré de la règle de Dunavant. (b) Écart relatif de chaque estimation de $P_\\mathrm{rad}$ à $\\tfrac12 I^\\mathsf H R I$ : la puissance d'entrée du port, `far_field.radiated_power` avec des règles de degré 1, 3 et 5, et `RadiationOperator` (degré 7). [Généré par `documentation/figure_notebooks/theory_radiated_fields.ipynb` au commit du solveur `fec0049` ; toutes les valeurs dans `radiated_fields.json`. Cliquez pour agrandir.]{.mom-provenance}"
 
 msgid "What the figure shows:"
 msgstr "Ce que montre la figure :"
@@ -287,36 +343,34 @@ msgid "**Port power and $\\tfrac12 I^\\mathsf H R I$ agree to $10^{-15}$.** This
 msgstr "**La puissance du port et $\\tfrac12 I^\\mathsf H R I$ concordent à $10^{-15}$ près.** C'est une identité algébrique, pas une vérification physique : avec $V = ZI$ et $Z$ symétrique, $\\tfrac12\\mathrm{Re}\\{V^\\mathsf T I^*\\} = \\tfrac12\\mathrm{Re}\\{I^\\mathsf H Z I\\} = \\tfrac12 I^\\mathsf H R I$. Elle est vérifiée parce que la matrice d'impédance est assemblée symétrique (`fill_mode=\"full_sym\"`)."
 
 #, python-brace-format
-msgid "**The exact radiation integral agrees to $10^{-13}$.** Two independent computations, one through the Green's function in $Z$, the other through the far field, give the same radiated power."
-msgstr "**L'intégrale de rayonnement exacte concorde à $10^{-13}$ près.** Deux calculs indépendants, l'un par la fonction de Green dans $Z$, l'autre par le champ lointain, donnent la même puissance rayonnée."
+msgid "**The default rule reaches rounding error.** With degree 5 the radiated power differs from $\\tfrac12 I^\\mathsf H R I$ by $3\\times10^{-11}$ on the coarsest mesh and by at most $2\\times10^{-13}$ on the others, and the pattern by $6\\times10^{-11}$ of its maximum, then $10^{-12}$ to $10^{-13}$. `RadiationOperator`, written separately, agrees to $10^{-13}$. Two independent computations, one through the Green's function in $Z$, the other through the far field, give the same radiated power."
+msgstr "**La règle par défaut atteint l'erreur d'arrondi.** Avec le degré 5, la puissance rayonnée diffère de $\\tfrac12 I^\\mathsf H R I$ de $3\\times10^{-11}$ sur le maillage le plus grossier et d'au plus $2\\times10^{-13}$ sur les autres, et le diagramme de $6\\times10^{-11}$ de son maximum, puis de $10^{-12}$ à $10^{-13}$. `RadiationOperator`, écrit séparément, concorde à $10^{-13}$ près. Deux calculs indépendants, l'un par la fonction de Green dans $Z$, l'autre par le champ lointain, donnent la même puissance rayonnée."
 
 #, python-brace-format
-msgid "**The dipole model is high by about $2\\times10^{-4}$ of its own.** On the Gauss–Legendre sphere its error goes from $1.5\\times10^{-3}$ (24 triangles) to $2.2\\times10^{-4}$ (324 triangles). On the finest mesh the value does not change when the sphere grid is doubled or the radius raised from 100 m to 1000 m: it is the error of the model, not of the integration."
-msgstr "**Le modèle dipolaire surestime d'environ $2\\times10^{-4}$ à lui seul.** Sur la sphère de Gauss–Legendre, son erreur passe de $1.5\\times10^{-3}$ (24 triangles) à $2.2\\times10^{-4}$ (324 triangles). Sur le maillage le plus fin, la valeur ne change pas quand la grille de la sphère est doublée ou le rayon porté de 100 m à 1000 m : c'est l'erreur du modèle, pas de l'intégration."
+msgid "**One point per triangle is not enough.** Degree 1 leaves $1.7\\times10^{-4}$ on $P_\\mathrm{rad}$ and $3.5\\times10^{-4}$ on the pattern, and refining the mesh does not help: the strip has one cell across its width, so its triangles keep a 5 cm side ($kh \\approx 0.08$) whatever the number of cells along it. Degree 3 leaves $5\\times10^{-9}$."
+msgstr "**Un point par triangle ne suffit pas.** Le degré 1 laisse $1.7\\times10^{-4}$ sur $P_\\mathrm{rad}$ et $3.5\\times10^{-4}$ sur le diagramme, et raffiner le maillage n'y change rien : le ruban n'a qu'une maille dans sa largeur, si bien que ses triangles gardent un côté de 5 cm ($kh \\approx 0.08$) quel que soit le nombre de mailles dans sa longueur. Le degré 3 laisse $5\\times10^{-9}$."
 
 #, python-brace-format
-msgid "**The `efield2` sphere adds about $3.6\\times10^{-4}$**: one point per facet on 10 296 flat facets. The total error of `efield2` levels off at $5.8\\times10^{-4}$."
-msgstr "**La sphère d'`efield2` ajoute environ $3.6\\times10^{-4}$** : un point par facette sur 10 296 facettes planes. L'erreur totale d'`efield2` plafonne à $5.8\\times10^{-4}$."
-
-#, python-brace-format, python-format
-msgid "The printed efficiency is 1.0000 on every mesh: the dipole-model $P_\\mathrm{rad}$ exceeds $P_\\mathrm{in}$ by up to 0.19 %, which the cap at 100 % hides."
-msgstr "Le rendement affiché vaut 1.0000 sur tous les maillages : la $P_\\mathrm{rad}$ du modèle dipolaire dépasse $P_\\mathrm{in}$ de jusqu'à 0.19 %, ce que masque le plafond à 100 %."
+msgid "**The finite radius of `efield1` to `efield3`** is visible on a directivity cut in the plane of the strip axis (164 triangles): the peak is 1.65695 at 100 m and 1.65729 (2.19 dBi) for $r\\to\\infty$, and within 20 dB of the peak the two cuts differ by at most $4.5\\times10^{-3}$ dB."
+msgstr "**Le rayon fini d'`efield1` à `efield3`** se voit sur une coupe de directivité dans le plan de l'axe du ruban (164 triangles) : le maximum vaut 1.65695 à 100 m et 1.65729 (2.19 dBi) pour $r\\to\\infty$, et à moins de 20 dB du maximum les deux coupes diffèrent d'au plus $4.5\\times10^{-3}$ dB."
 
 #, python-brace-format
-msgid "For a pattern or a directivity these differences do not matter. They matter when a small difference of powers is the result: an efficiency close to 1, the loss of a good conductor, the residual field of nearly cancelling currents (the reason `optim/farfield.py` was written, as its docstring explains). Use {eq}`eq-rf-prad-r` or `RadiationOperator` there."
-msgstr "Pour un diagramme ou une directivité, ces écarts sont sans importance. Ils comptent quand le résultat est une petite différence de puissances : un rendement proche de 1, la perte d'un bon conducteur, le champ résiduel de courants qui se compensent presque (la raison d'être d'`optim/farfield.py`, comme l'explique sa docstring). Utilisez alors {eq}`eq-rf-prad-r` ou `RadiationOperator`."
+msgid "These errors are far below those of the impedance matrix and of the port model ({doc}`numerical-limits`). On antennas whose cells are larger compared with the wavelength the default rule still leaves less than $10^{-6}$ ($\\lambda/8$ cells), so an efficiency of a perfect conductor that is not 1 to that accuracy points to a problem upstream (port, mesh), not to the field computation."
+msgstr "Ces erreurs sont très inférieures à celles de la matrice d'impédance et du modèle de port ({doc}`numerical-limits`). Sur des antennes dont les mailles sont plus grandes devant la longueur d'onde, la règle par défaut laisse encore moins de $10^{-6}$ (mailles de $\\lambda/8$) : un rendement de conducteur parfait qui ne vaut pas 1 à cette précision près signale un problème en amont (port, maillage), pas dans le calcul des champs."
 
 msgid "Assumptions and limits"
 msgstr "Hypothèses et limites"
 
-msgid "**Point dipoles.** Each RWG function radiates from one point. The fields are good where the observation point is far from the triangles compared with their size, so `efield1` near the surface of the antenna is not reliable."
-msgstr "**Dipôles ponctuels.** Chaque fonction RWG rayonne depuis un seul point. Les champs sont bons là où le point d'observation est loin des triangles par rapport à leur taille : `efield1` près de la surface de l'antenne n'est donc pas fiable."
+#, python-brace-format
+msgid "**Close to the surface.** The quadrature assumes that the kernel varies slowly over a triangle. At a distance $D$ of the surface comparable with the size $h$ of the triangles, the error becomes $O\\big((h/D)^{p+1}\\big)$: `efield1` within a few triangle sizes of the antenna is not reliable."
+msgstr "**Près de la surface.** La quadrature suppose que le noyau varie lentement sur un triangle. À une distance $D$ de la surface comparable à la taille $h$ des triangles, l'erreur devient $O\\big((h/D)^{p+1}\\big)$ : `efield1` à quelques tailles de triangle de l'antenne n'est pas fiable."
 
-msgid "**Finite radius.** `efield2` and `efield3` evaluate the complete dipole fields at 100 m, not the limit $r\\to\\infty$. For this strip, 100 m and 1000 m give the same power; for an antenna whose size is not small compared with 100 m, the observation sphere is no longer in the far field."
-msgstr "**Rayon fini.** `efield2` et `efield3` évaluent les champs dipolaires complets à 100 m, pas la limite $r\\to\\infty$. Pour ce ruban, 100 m et 1000 m donnent la même puissance ; pour une antenne dont la taille n'est pas petite devant 100 m, la sphère d'observation n'est plus en champ lointain."
+#, python-brace-format
+msgid "**Finite radius.** `efield2` and `efield3` evaluate the complete fields at 100 m, not the limit $r\\to\\infty$ of `far_field.py`. For an antenna whose size is not small compared with 100 m, the observation sphere is no longer in the far field. $P_\\mathrm{rad}$ does not depend on the radius."
+msgstr "**Rayon fini.** `efield2` et `efield3` évaluent les champs complets à 100 m, pas la limite $r\\to\\infty$ de `far_field.py`. Pour une antenne dont la taille n'est pas petite devant 100 m, la sphère d'observation n'est plus en champ lointain. $P_\\mathrm{rad}$ ne dépend pas du rayon."
 
-msgid "**Origin.** The sphere is centred at the coordinate origin: the antenna should be meshed around it."
-msgstr "**Origine.** La sphère est centrée à l'origine des coordonnées : l'antenne doit être maillée autour de celle-ci."
+msgid "**Origin.** The sphere of `efield2` and the cuts of `efield3` are centred at the coordinate origin: the antenna should be meshed around it. `far_field.py` does not depend on the origin."
+msgstr "**Origine.** La sphère d'`efield2` et les coupes d'`efield3` sont centrées à l'origine des coordonnées : l'antenne doit être maillée autour de celle-ci. `far_field.py` ne dépend pas de l'origine."
 
 #, python-brace-format
 msgid "**Naming.** \"Gain\" in `efield2` and \"Gain (dBic)\" are directivities; neither realised gain nor $G = \\eta_\\mathrm{rad}D$ with a computed $P_\\mathrm{cond}$ is reported by `harmolab/efield/`."
@@ -334,19 +388,19 @@ msgstr "Fonction"
 msgid "Computes"
 msgstr "Calcule"
 
-msgid "`utils/fields/dipole_parameters.compute_dipole_center_moment`"
-msgstr "`utils/fields/dipole_parameters.compute_dipole_center_moment`"
+msgid "`utils/fields/dipole_parameters.compute_quadrature_dipoles`"
+msgstr "`utils/fields/dipole_parameters.compute_quadrature_dipoles`"
 
 #, python-brace-format
-msgid "$\\mathbf m_n$, $\\mathbf r_n$ of {eq}`eq-rf-dipole`"
-msgstr "$\\mathbf m_n$, $\\mathbf r_n$ de {eq}`eq-rf-dipole`"
+msgid "$\\mathbf m_q$, $\\mathbf r_q$ of {eq}`eq-rf-elements`"
+msgstr "$\\mathbf m_q$, $\\mathbf r_q$ de {eq}`eq-rf-elements`"
 
 msgid "`utils/fields/point_field.radiated_scattered_field_at_a_point`"
 msgstr "`utils/fields/point_field.radiated_scattered_field_at_a_point`"
 
 #, python-brace-format
-msgid "fields of every dipole, {eq}`eq-rf-dipole-fields`"
-msgstr "les champs de chaque dipôle, {eq}`eq-rf-dipole-fields`"
+msgid "fields of every element, {eq}`eq-rf-dipole-fields`"
+msgstr "champs de chaque élément, {eq}`eq-rf-dipole-fields`"
 
 msgid "`utils/fields/dipole_parameters.compute_e_h_field`"
 msgstr "`utils/fields/dipole_parameters.compute_e_h_field`"
@@ -359,7 +413,14 @@ msgstr "`utils/fields/dipole_parameters.compute_spherical_e_field`, `compute_cir
 
 #, python-brace-format
 msgid "$E_\\theta$, $E_\\phi$; $E_\\mathrm R$, $E_\\mathrm L$ of {eq}`eq-rf-cp`"
-msgstr "$E_\\theta$, $E_\\phi$ ; $E_\\mathrm R$, $E_\\mathrm L$ de {eq}`eq-rf-cp`"
+msgstr "$E_\\theta$, $E_\\phi$ ; $E_\\mathrm R$, $E_\\mathrm L$ de {eq}`eq-rf-cp`"
+
+msgid "`efield/far_field.far_field_vectors`, `radiated_power`, `far_field_pattern`"
+msgstr "`efield/far_field.far_field_vectors`, `radiated_power`, `far_field_pattern`"
+
+#, python-brace-format
+msgid "$\\mathbf F$ of {eq}`eq-rf-farfield-elements`, $P_\\mathrm{rad}$ of {eq}`eq-rf-prad-gl`, pattern and cuts"
+msgstr "$\\mathbf F$ de {eq}`eq-rf-farfield-elements`, $P_\\mathrm{rad}$ de {eq}`eq-rf-prad-gl`, diagramme et coupes"
 
 msgid "`efield/efield1.calculate_electric_magnetic_field_at_point`, `analyze_point_fields_polarization`"
 msgstr "`efield/efield1.calculate_electric_magnetic_field_at_point`, `analyze_point_fields_polarization`"
@@ -377,15 +438,15 @@ msgid "`efield/efield2.compute_total_radiated_power`"
 msgstr "`efield/efield2.compute_total_radiated_power`"
 
 #, python-brace-format
-msgid "$P_\\mathrm{rad}$ and $u$ on the sphere, {eq}`eq-rf-efield2`"
-msgstr "$P_\\mathrm{rad}$ et $u$ sur la sphère, {eq}`eq-rf-efield2`"
+msgid "$P_\\mathrm{rad}$ ({eq}`eq-rf-prad-gl`) and $u$ on the sphere"
+msgstr "$P_\\mathrm{rad}$ ({eq}`eq-rf-prad-gl`) et $u$ sur la sphère"
 
 msgid "`efield/efield2.radiation_intensity_distribution_over_sphere_surface`"
 msgstr "`efield/efield2.radiation_intensity_distribution_over_sphere_surface`"
 
 #, python-brace-format
-msgid "$D_\\mathrm{max}$ (printed as \"Gain\"), efficiency, 3D pattern"
-msgstr "$D_\\mathrm{max}$ (affichée comme « Gain »), rendement, diagramme 3D"
+msgid "$D_\\mathrm{max}$ of {eq}`eq-rf-efield2` (printed as \"Gain\"), efficiency, 3D pattern"
+msgstr "$D_\\mathrm{max}$ de {eq}`eq-rf-efield2` (affichée comme « Gain »), rendement, diagramme 3D"
 
 msgid "`efield/efield3.antenna_directivity_pattern`, `antenna_circular_directivity_pattern`"
 msgstr "`efield/efield3.antenna_directivity_pattern`, `antenna_circular_directivity_pattern`"
@@ -397,8 +458,8 @@ msgid "`optim/farfield.RadiationOperator`"
 msgstr "`optim/farfield.RadiationOperator`"
 
 #, python-brace-format
-msgid "$\\mathbf N$, $U$, $P_\\mathrm{rad}$ from the exact radiation integral"
-msgstr "$\\mathbf N$, $U$, $P_\\mathrm{rad}$ à partir de l'intégrale de rayonnement exacte"
+msgid "$\\mathbf n_n$, $U$, $P_\\mathrm{rad}$ edge by edge, for the reduced multiport model"
+msgstr "$\\mathbf n_n$, $U$, $P_\\mathrm{rad}$ arête par arête, pour le modèle multiport réduit"
 
 msgid "Continue"
 msgstr "Pour continuer"

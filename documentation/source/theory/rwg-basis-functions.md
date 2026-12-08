@@ -209,9 +209,10 @@ The **impedance matrix does not use the centroid values.** `harmolab.utils.imped
 $\mathbf r - \mathbf v_n^\pm$ at every Gauss–Dunavant node of every triangle, with the sign of
 $T_n^-$ carried by the product of edge signs (see {doc}`numerical-integration`).
 
-For the fields, `harmolab.utils.fields.dipole_parameters.compute_dipole_center_moment` replaces each basis
-function by a small dipole at the middle of its two centroids, with moment
-$\mathbf m_n = \ell_n I_n\,(\mathbf r_n^{c-} - \mathbf r_n^{c+})$ (see {doc}`radiated-fields`).
+The fields do not use them either: `harmolab.utils.fields.dipole_parameters.compute_quadrature_dipoles`
+evaluates $\mathbf f_n$ at the Gauss–Dunavant nodes of each triangle and turns the current into current
+elements at those nodes (see {doc}`radiated-fields`). Their moments on the two triangles of edge $n$ add
+up to $\int\mathbf f_n\,dS = \ell_n(\mathbf r_n^{c-} - \mathbf r_n^{c+})$.
 
 The preprocessing (edge list, search for $T_n^\pm$, ρ vectors at the centroids) follows the MATLAB
 scripts of Makarov {footcite:p}`makarov2001,makarov2002`, from which `rwg1.py` and `rwg2.py` were

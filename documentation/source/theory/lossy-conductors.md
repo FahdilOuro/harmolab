@@ -90,14 +90,16 @@ $Z_s$ is applied to the whole structure.
 $\eta = P_\mathrm{rad}/P_\mathrm{in}$ with
 
 - $P_\mathrm{in} = \tfrac12\mathrm{Re}\{V^\mathsf T I^*\}$, from the port results;
-- $P_\mathrm{rad}$ obtained by integrating the far field of the **dipole model** over a sphere
-  (see {doc}`radiated-fields`), not from $\tfrac12 I^\mathsf H R I$;
+- $P_\mathrm{rad}$ obtained by integrating the far field of the currents over all directions
+  (`far_field.radiated_power`, see {doc}`radiated-fields`), not from $\tfrac12 I^\mathsf H R I$;
 
-and then **caps the result at 100 %** (`min(efficiency, 1.0)`), printing a warning above 101 %. The
-dissipated power $P_\mathrm{cond}$ is never computed on this path. Any error of the dipole model on
-$P_\mathrm{rad}$ therefore goes straight into $\eta$, and an overestimate is hidden by the cap. This is
-the context of the known issue on the efficiency of lossy antennas
-(`lossy_antenna/copper_antenna.ipynb`, see {doc}`../validation/feature-status`).
+and reports the ratio as it is, with a warning above $1 + 10^{-3}$. The dissipated power
+$P_\mathrm{cond}$ is never computed on this path: $\eta$ is right only as far as $P_\mathrm{rad}$ is.
+The far-field integral is accurate to better than $10^{-6}$ on usual meshes. Until December 2026 it
+came from one dipole per RWG function, which overestimated $P_\mathrm{rad}$ by up to a few percent,
+and the result was capped at 100 %, which hid the overestimate. This is the context of the known issue
+on the efficiency of lossy antennas (`lossy_antenna/copper_antenna.ipynb`, see
+{doc}`../validation/feature-status`), to be checked again with the new $P_\mathrm{rad}$.
 
 **The reduced multiport model computes the balance exactly.** `optim.reduced_model.ReducedMultiport`
 uses $Z_t = Z + \alpha Z_s\mathsf G$ and evaluates $P_\mathrm{rad} = \tfrac12 I^\mathsf H R I$ and
@@ -123,9 +125,9 @@ comparison with CST settles it). `rwg4` has no such factor: it uses $Z_s$ as is,
   corners, where the current crowds, are where the condition is least accurate.
 - **Zero-thickness sheet** for a two-faced conductor: the effective factor $\alpha$ is not settled.
 - **One conductivity** for the whole mesh.
-- **Efficiency on the `efield2` path**: dipole-model $P_\mathrm{rad}$ and a cap at 100 %. For a
-  quantitative efficiency use the power balance {eq}`eq-power-balance`, as the reduced multiport model
-  does.
+- **Efficiency on the `efield2` path**: $P_\mathrm{rad}$ from the far field, $P_\mathrm{cond}$ not
+  computed. To separate the two losses use the power balance {eq}`eq-power-balance`, as the reduced
+  multiport model does.
 
 ## Continue
 

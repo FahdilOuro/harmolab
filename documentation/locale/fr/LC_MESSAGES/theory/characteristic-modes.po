@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: HarmoLab 0.0.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-30 16:14+0100\n"
+"POT-Creation-Date: 2026-12-08 21:58+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fr\n"
@@ -318,8 +318,8 @@ msgid "**Not implemented.** The modal excitation coefficients $\\mathbf J_n^\\ma
 msgstr "**Non implémenté.** Les coefficients d'excitation modale $\\mathbf J_n^\\mathsf{T} V$ et la décomposition modale d'un courant alimenté ne sont pas calculés par `harmolab/cma/` ; ils découlent de {eq}`eq-cma-orthogonality` et des vecteurs propres qu'il renvoie."
 
 #, python-brace-format
-msgid "**Side effects to know.** `cma_algorithm` and `cma_frequency_sweep` write their results and reports under `data/antennas_cma/` (relative to the working directory). `compute_modal_farfield` evaluates the field with the dipole model of {doc}`radiated-fields` and returns a **directivity** (a mode has no input power); it reads, and creates if missing, the sphere mesh `data/gmsh_files/hollow_sphere.msh`."
-msgstr "**Effets de bord à connaître.** `cma_algorithm` et `cma_frequency_sweep` écrivent leurs résultats et rapports sous `data/antennas_cma/` (relativement au répertoire de travail). `compute_modal_farfield` évalue le champ avec le modèle dipolaire de {doc}`radiated-fields` et renvoie une **directivité** (un mode n'a pas de puissance d'entrée) ; il lit, et crée s'il manque, le maillage de sphère `data/gmsh_files/hollow_sphere.msh`."
+msgid "**Side effects to know.** `cma_algorithm` and `cma_frequency_sweep` write their results and reports under `data/antennas_cma/` (relative to the working directory). `compute_modal_farfield(points, triangles, edges, …)` evaluates the field with the current elements of {doc}`radiated-fields` and returns a **directivity** (a mode has no input power); it reads, and creates if missing, the sphere mesh `data/gmsh_files/hollow_sphere.msh`."
+msgstr "**Effets de bord à connaître.** `cma_algorithm` et `cma_frequency_sweep` écrivent leurs résultats et rapports sous `data/antennas_cma/` (relativement au répertoire de travail). `compute_modal_farfield(points, triangles, edges, …)` évalue le champ avec les éléments de courant de {doc}`radiated-fields` et renvoie une **directivité** (un mode n'a pas de puissance d'entrée) ; il lit, et crée s'il manque, le maillage de sphère `data/gmsh_files/hollow_sphere.msh`."
 
 msgid "Validation"
 msgstr "Validation"
@@ -354,8 +354,8 @@ msgstr "Les modes qui rayonnent peu sont sensibles au traitement numérique de $
 msgid "Tracking is reliable only with enough modes kept and enough frequency points; its events say where it was not."
 msgstr "Le suivi n'est fiable qu'avec assez de modes conservés et assez de points en fréquence ; ses événements indiquent où il ne l'a pas été."
 
-msgid "The modal far field uses the dipole model, and the sphere mesh file it needs is written to `data/`."
-msgstr "Le champ lointain modal utilise le modèle dipolaire, et le fichier de maillage de la sphère dont il a besoin est écrit dans `data/`."
+msgid "The modal far field is drawn on the sphere of `efield2` (radius 100 m), whose mesh file is written to `data/`."
+msgstr "Le champ lointain modal est tracé sur la sphère d'`efield2` (rayon 100 m), dont le fichier de maillage est écrit dans `data/`."
 
 msgid "Continue"
 msgstr "Pour continuer"
