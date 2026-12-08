@@ -15,12 +15,12 @@ compute_quadrature_dipoles),
 
     F(r_hat) = (j k eta / 4 pi) sum_q [ (r_hat . m_q) r_hat - m_q ] e^{+j k r_hat . c_q}.
 
-The dipole model of efield1-3 (one dipole per RWG edge, m_n = l_n I_n
-(r_n^c- - r_n^c+) at the middle c_n of its two triangle centres) is the same
-sum with the phase frozen over each basis function: it overestimates P_rad by
-O((k d)^2) (+1 % for lambda/14 cells, +6 % for lambda/8) and stays available
-(far_field_pattern(..., quadrature_order=None)) for comparison. efield2/efield3
-evaluate the full dipole field at r = 100 m; here the limit r -> infinity is
+It replaces the dipole model of Makarov's code (one dipole per RWG edge,
+m_n = l_n I_n (r_n^c- - r_n^c+) at the middle c_n of its two triangle
+centres), the same sum with the phase frozen over each basis function, which
+overestimated P_rad by O((k d)^2) (+1 % for lambda/14 cells, +6 % for
+lambda/8). efield1-3 evaluate the full field of the same current elements at
+a finite distance (100 m for the patterns); here the limit r -> infinity is
 taken, which is the far field proper and needs no observation sphere.
 
 F is in volts; the radiation
@@ -67,7 +67,7 @@ def far_field_vectors(directions, k, eta, dipole_moment, dipole_center):
     F(r_hat) = lim r e^{jkr} E(r), Cartesian, for unit `directions` (3, M).
 
     dipole_moment (3, N) complex and dipole_center (3, N): from
-    compute_dipole_center_moment. Returns a complex array (3, M), in volts.
+    compute_quadrature_dipoles. Returns a complex array (3, M), in volts.
     """
     directions = np.asarray(directions, dtype=float).reshape(3, -1)
     moment = np.asarray(dipole_moment, dtype=complex).reshape(3, -1)
@@ -313,23 +313,17 @@ def far_field_pattern(path, *, theta_step_deg=2.0, phi_step_deg=2.0, cut_step_de
     pattern shown (2 deg) and of the cuts (0.5 deg); P_rad has its own rule
     (radiated_power, Gauss-Legendre in cos theta), exact to ~1e-10.
     quadrature_order: degree of the Dunavant rule on every triangle (the
-    radiation integral of the RWG currents, compute_quadrature_dipoles); None
-    for the dipole model of efield1-3 (one dipole per edge, which
-    overestimates P_rad by O((k d)^2): kept for comparison).
+    radiation integral of the RWG currents, compute_quadrature_dipoles).
     """
     from harmolab.rwg.rwg2 import DataManager_rwg2
     from harmolab.rwg.rwg4 import DataManager_rwg4
-    from harmolab.utils.fields.dipole_parameters import (compute_dipole_center_moment,
-                                                          compute_quadrature_dipoles)
+    from harmolab.utils.fields.dipole_parameters import compute_quadrature_dipoles
 
-    points, triangles, edges, rho = DataManager_rwg2.load_data(path.mat_mesh2)
+    points, triangles, edges, _ = DataManager_rwg2.load_data(path.mat_mesh2)
     frequency, omega, _, _, light_speed_c, eta, _, current, *_ = DataManager_rwg4.load_data(
         path.mat_current, radiation=True)
-    if quadrature_order is None:
-        center, moment = compute_dipole_center_moment(triangles, edges, current)
-    else:
-        center, moment = compute_quadrature_dipoles(points, triangles, edges, rho, current,
-                                                    order=quadrature_order)
+    center, moment = compute_quadrature_dipoles(points, triangles, edges, current,
+                                                order=quadrature_order)
     k = float(omega / light_speed_c)
     return far_field_from_dipoles(float(frequency), k, float(eta), moment, center,
                                   theta_step_deg=theta_step_deg, phi_step_deg=phi_step_deg,

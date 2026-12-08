@@ -1,16 +1,17 @@
 """
 Exact far-field radiation integral of RWG currents, by triangle quadrature.
 
-Why not the existing dipole model
----------------------------------
-harmolab.utils.fields.dipole_parameters.compute_dipole_center_moment replaces each RWG
-function by a point dipole m_n = l_n I_n (c_n^- - c_n^+) at (c_n^+ + c_n^-)/2.
-Its moment is exact (it IS the integral of f_n), but its phase is sampled at a
-single point. For a superdirective antenna the useful field is the small
-residual of nearly opposed currents, so a small relative error on each
-contribution can become a large one on the residual. Here the radiation
-integral is evaluated with a Gauss-Dunavant rule whose order is a parameter,
-so its error can be driven down and measured.
+Why not one dipole per edge
+---------------------------
+Makarov's code replaced each RWG function by a point dipole
+m_n = l_n I_n (c_n^- - c_n^+) at (c_n^+ + c_n^-)/2. Its moment is exact (it IS
+the integral of f_n), but its phase is sampled at a single point. For a
+superdirective antenna the useful field is the small residual of nearly
+opposed currents, so a small relative error on each contribution can become a
+large one on the residual. Here the radiation integral is evaluated with a
+Gauss-Dunavant rule whose order is a parameter, so its error can be driven
+down and measured (the efield modules now use the same rule, through
+harmolab.utils.fields.dipole_parameters.compute_quadrature_dipoles).
 
 Formulation (time convention e^{jwt}, kernel e^{-jkR}/(4 pi R) as in impmet)
 -------------------------------------------------------------------------

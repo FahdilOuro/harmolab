@@ -146,7 +146,8 @@ def compute_circular_polar(observation_points, numbers_of_points, eta, complex_k
     return polar_dbic
 
 def antenna_directivity_pattern(path, mode='radiation', show=True, save_image=False,
-                                dynamic_range=DEFAULT_POLAR_DYNAMIC_RANGE_DB):
+                                dynamic_range=DEFAULT_POLAR_DYNAMIC_RANGE_DB,
+                                quadrature_order=DEFAULT_QUADRATURE_ORDER):
     """
     Generates a modern and professional polar plot of the antenna directivity pattern.
     
@@ -163,9 +164,15 @@ def antenna_directivity_pattern(path, mode='radiation', show=True, save_image=Fa
         save_image (bool): If True, saves the plot as a high-resolution PDF.
         dynamic_range (float or None): dB shown below the maximum of the two cuts
             (default 40); lower values are drawn at that floor. None plots the raw values.
+        quadrature_order (int): degree of the Dunavant rule of the radiation integral of the currents (default 5).
+
+    Returns:
+        (angles, polar_yz, polar_xy): the angle of each sample (rad) and the two cuts
+        in dB, before the dynamic-range floor. The directivity is 4 pi U / P_rad with
+        P_rad read from path.mat_gain_power (written by efield2).
     """
     # Load data
-    _, triangles, edges, *_ = DataManager_rwg2.load_data(path.mat_mesh2)
+    points, triangles, edges, _ = DataManager_rwg2.load_data(path.mat_mesh2)
     
     radiation = (mode == 'radiation')
     scattering = (mode == 'scattering')
@@ -182,7 +189,8 @@ def antenna_directivity_pattern(path, mode='radiation', show=True, save_image=Fa
     # Physics computation
     k = omega / light_speed_c
     complex_k = 1j * k
-    dipole_center, dipole_moment = compute_dipole_center_moment(triangles, edges, current)
+    dipole_center, dipole_moment = compute_quadrature_dipoles(points, triangles, edges, current,
+                                                              order=quadrature_order)
     
     points_count = 200 # Higher resolution
     radius = 100
@@ -236,6 +244,8 @@ def antenna_directivity_pattern(path, mode='radiation', show=True, save_image=Fa
             plt.show()
         else:
             plt.close()
+
+    return theta, polar_yz, polar_xy
 
 def antenna_circular_directivity_pattern(path, polar_type='RHCP', mode='radiation', show=True, save_image=False,
                                          dynamic_range=DEFAULT_POLAR_DYNAMIC_RANGE_DB):

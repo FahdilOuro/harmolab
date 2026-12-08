@@ -73,8 +73,9 @@ class in `RESULT_VIEWS`.
 (`harmolab/efield/far_field.py`: the radiation integral of the RWG currents, by a Dunavant rule
 of degree 5 on every triangle, taken at r → ∞, on a θ-φ grid of 2° and the three principal cuts
 at 0.5°), with the IEEE / CST angles (θ from +z, φ from +x towards +y). Runs made before
-2026-12-08 used the dipole model of efield1-3 (one dipole per edge), which overestimates P_rad
-(+1 % to +6 % on coarse meshes): run them again. Two results show it:
+2026-12-08 used one dipole per RWG edge (Makarov's model, since removed from the whole solver:
+efield1-3, CMA and the far field now all integrate the currents the same way), which
+overestimates P_rad (+1 % to +6 % on coarse meshes): run them again. Two results show it:
 
 - *Far-field pattern (3D)*: a surface around the antenna whose distance from the centre and
   colour give the quantity — directivity (4πU/P_rad), gain (4πU/P_in, IEEE) or realized gain

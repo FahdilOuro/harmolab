@@ -1,10 +1,10 @@
 import numpy as np
 
 from harmolab.efield.efield2 import load_or_create_hollow_sphere, compute_total_radiated_power
-from harmolab.utils.fields.dipole_parameters import compute_dipole_center_moment, compute_e_h_field
+from harmolab.utils.fields.dipole_parameters import compute_e_h_field, compute_quadrature_dipoles
 
 
-def compute_modal_farfield(triangles, edges, eigenvector, frequency, light_speed_c, eta):
+def compute_modal_farfield(points, triangles, edges, eigenvector, frequency, light_speed_c, eta):
     """
     Compute the far-field directivity pattern radiated by a single
     characteristic mode current (an eigenvector treated as a surface current
@@ -21,9 +21,13 @@ def compute_modal_farfield(triangles, edges, eigenvector, frequency, light_speed
     eigenvector's arbitrary normalization: scaling the "current" by any
     constant scales U and P_rad by the same factor, so D is unaffected.
 
+    The mode current is radiated through the current elements of the radiation
+    integral (Dunavant points of every triangle, compute_quadrature_dipoles), and
+    P_rad is the Gauss-Legendre integral of efield2.compute_total_radiated_power.
+
     Parameters
     ----------
-    triangles, edges : mesh objects (from DataManager_rwg2.load_data(path.mat_mesh2))
+    points, triangles, edges : mesh objects (from DataManager_rwg2.load_data(path.mat_mesh2))
     eigenvector       : float64 (n_edges,) -- one column of
                         ModalData.eigenvectors / CMASweepData.eigenvectors[freq_idx]
     frequency         : float, Hz -- the frequency this eigenvector was solved at
@@ -43,7 +47,7 @@ def compute_modal_farfield(triangles, edges, eigenvector, frequency, light_speed
     k = omega / light_speed_c
     complex_k = 1j * k
 
-    dipole_center, dipole_moment = compute_dipole_center_moment(triangles, edges, eigenvector)
+    dipole_center, dipole_moment = compute_quadrature_dipoles(points, triangles, edges, eigenvector)
 
     total_power, _u_triangles = compute_total_radiated_power(
         sphere_points, sphere_triangles, eta, complex_k, dipole_moment, dipole_center)

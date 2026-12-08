@@ -3,13 +3,13 @@
     from triangle, edge, and current data for an antenna.
 
     Main functionalities:
-        1. Calculation of centers and dipole moments associated with the edges of a triangular mesh.
+        1. The RWG currents as current elements at the Dunavant points of every triangle
+           (the radiation integral of the currents, computed by quadrature).
         2. Determination of radiated and scattered electric (E) and magnetic (H) fields at an observation point.
         3. Calculation of power density (Poynting vector), radiation density, and radiation intensity.
 
     Main inputs:
-        * triangles_data: Contains triangle data, including their centers and edge-related indices.
-        * edges_data: Contains lengths and the total number of edges.
+        * points_data, triangles_data, edges_data: the rwg1/rwg2 mesh objects.
         * current_data: Array of electric currents associated with the mesh edges.
         * observation_point: Point in space where the fields will be computed (3D vector).
         * eta: Characteristic impedance of the medium.
@@ -20,70 +20,47 @@ import numpy as np
 from harmolab.utils.fields.point_field import radiated_scattered_field_at_a_point
 
 
-def compute_dipole_center_moment(triangles_data, edges_data, current_data):
-    """
-    Computes the centers and dipole moments associated with the edges of a mesh.
-
-    Parameters:
-        * triangles_data: Object with .triangles_center (3xN), .triangles_plus, .triangles_minus (indices)
-        * edges_data: Object with .edges_length (N), .total_number_of_edges (int)
-        * current_data: 1D complex array of currents on each edge (N,)
-
-    Returns:
-        * dipole_center: np.ndarray (3 x N), centers of the dipoles
-        * dipole_moment: np.ndarray (3 x N), complex dipole moments
-    """
-    # Retrieve the centers of the plus and minus triangles
-    point_plus_center = triangles_data.triangles_center[:, triangles_data.triangles_plus]
-    point_minus_center = triangles_data.triangles_center[:, triangles_data.triangles_minus]
-
-    # Vectorized calculation of dipole centers
-    dipole_center = 0.5 * (point_plus_center + point_minus_center)
-
-    # Vectorized calculation of dipole moments
-    delta = point_minus_center - point_plus_center
-    dipole_moment = edges_data.edges_length * current_data * delta
-
-    return dipole_center, dipole_moment
-
-
 # Degree of the Dunavant rule of compute_quadrature_dipoles: 5 (7 points per
 # triangle). On strips with k d up to 0.75 (d: distance of the two centres of
 # an edge, lambda/8 cells) the far field is within 1e-6 of U_max of the
 # degree-11 rule, and P_rad no longer changes with the degree; degree 3 leaves
-# 4e-4, degree 1 (one point per triangle) 1.6e-2, the dipole model 1.2e-1.
+# 4e-4, degree 1 (one point per triangle) 1.6e-2, and the former model of
+# Makarov's code (one dipole per edge, at the middle of its two triangle
+# centres) 1.2e-1.
 DEFAULT_QUADRATURE_ORDER = 5
 
 
-def compute_quadrature_dipoles(points_data, triangles_data, edges_data, vecteurs_rho,
-                               current_data, order=DEFAULT_QUADRATURE_ORDER):
+def compute_quadrature_dipoles(points_data, triangles_data, edges_data, current_data,
+                               order=DEFAULT_QUADRATURE_ORDER):
     """
     The RWG currents as current elements at the Dunavant points of every triangle.
 
-    The radiation of a surface current is the integral of J(r') times a kernel
-    over the surface. compute_dipole_center_moment keeps one dipole per edge,
-    at the middle of its two triangle centres: the exact zeroth moment of the
-    basis function, but the phase of the kernel is frozen over its support,
-    which overestimates the radiated power by O((k d)^2), d the distance of the
-    two centres (+1 % at k d = 0.33, +6 % at k d = 0.75). Here the integral is
-    computed by the Dunavant rule of degree `order` on every triangle T:
+    The field of a surface current is the integral of J(r') times a kernel over
+    the surface. It is computed by the Dunavant rule of degree `order` on every
+    triangle T:
 
         int_T J(r') K(r') dS' ~ sum_q (w_q A_T J(r_q)) K(r_q),
 
-    i.e. a current element of moment w_q A_T J(r_q) at each point r_q. J is
-    linear on T; the error comes from the kernel only, O((k h)^(order+1)).
-    The sum of the moments of a triangle equals the dipole moments of its
-    edges (every rule integrates J exactly).
+    i.e. a current element of moment w_q A_T J(r_q) at each point r_q, whose
+    field is the full field of a dipole (compute_e_h_field). J is linear on T;
+    the error comes from the kernel only: O((k h)^(order+1)) far from the
+    antenna, h the size of a triangle, and O((h / D)^(order+1)) at a distance D
+    of the surface comparable to h, where the result is no longer reliable.
+    The sum of the moments on the two triangles of edge n is l_n I_n
+    (c_n- - c_n+), the moment of its basis function (every rule integrates J
+    exactly). Makarov's code put that single dipole at the middle of c_n+ and
+    c_n-, freezing the phase over the basis function: P_rad came out too large
+    by O((k d)^2), d = |c_n- - c_n+| (+1 % at k d = 0.33, +6 % at k d = 0.75).
 
-    J on T+ of edge n: I_n l_n / (2 A+) (r - r_free+); on T-: I_n l_n / (2 A-)
-    (r_free- - r), with r_free+ = c+ - rho_c+, r_free- = c- + rho_c- (rwg2).
+    J on T+ of edge n: I_n l_n / (2 A+) (r - v+); on T-: I_n l_n / (2 A-)
+    (v- - r), with v+- the vertex of T+- opposite the edge, 3 c+- minus the
+    two ends of the edge.
 
     Parameters:
         * points_data: Points (.points, 3 x P)
         * triangles_data: Triangles (.triangles, .triangles_area, .triangles_center,
           .triangles_plus, .triangles_minus)
-        * edges_data: Edges (.edges_length)
-        * vecteurs_rho: Vecteurs_Rho (.vecteur_rho_plus, .vecteur_rho_minus)
+        * edges_data: Edges (.first_points, .second_points, .edges_length)
         * current_data: 1D complex array of the edge currents (N,)
         * order: degree of the Dunavant rule (harmolab.utils.quadrature.gauss_dunavant)
 
@@ -102,11 +79,13 @@ def compute_quadrature_dipoles(points_data, triangles_data, edges_data, vecteurs
     plus = np.asarray(triangles_data.triangles_plus).astype(int)
     minus = np.asarray(triangles_data.triangles_minus).astype(int)
     length = np.asarray(edges_data.edges_length, dtype=float)
+    ends = (points[:, np.asarray(edges_data.first_points).astype(int)]
+            + points[:, np.asarray(edges_data.second_points).astype(int)])
     current = np.asarray(current_data, dtype=complex).ravel()
 
     nodes = np.einsum("qa,xat->xtq", xi, points[:, vertices])          # (3, T, Q)
-    free_plus = center[:, plus] - vecteurs_rho.vecteur_rho_plus        # (3, N)
-    free_minus = center[:, minus] + vecteurs_rho.vecteur_rho_minus
+    free_plus = 3.0 * center[:, plus] - ends                           # (3, N)
+    free_minus = 3.0 * center[:, minus] - ends
     density = np.zeros(nodes.shape, dtype=complex)                     # J at the nodes
     scale_plus = current * length / (2.0 * area[plus])                 # (N,)
     scale_minus = current * length / (2.0 * area[minus])
@@ -116,6 +95,7 @@ def compute_quadrature_dipoles(points_data, triangles_data, edges_data, vecteurs
               scale_minus[None, :, None] * (free_minus[:, :, None] - nodes[:, minus, :]))
     moment = density * (area[:, None] * weights[None, :])[None]        # (3, T, Q)
     return nodes.reshape(3, -1), moment.reshape(3, -1)
+
 
 def compute_e_h_field(observation_point, eta, complex_k, dipole_moment, dipole_center):
     """

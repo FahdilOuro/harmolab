@@ -4,6 +4,11 @@ that is either radiated or scattered by a surface, over an imaginary sphere surr
 The sphere serves to simulate the reception of waves at a given distance,
 and the computations allow the determination of parameters such as the total radiated power and the gain.
 It computes the radiation density and the radiation intensity distributed over the sphere.
+
+The currents are the current elements of the radiation integral (Dunavant points of every triangle,
+dipole_parameters.compute_quadrature_dipoles). The total radiated power is not integrated on the sphere
+mesh (centroid rule, O(h^2)) but by the Gauss-Legendre rule of far_field.radiated_power, exact to ~1e-10:
+for a perfect conductor P_rad = P_in to the accuracy of the quadrature (~1e-6).
 """
 import os
 
@@ -14,6 +19,7 @@ import plotly.figure_factory as ff
 from harmolab.rwg.rwg2 import DataManager_rwg2
 from harmolab.rwg.rwg4 import DataManager_rwg4
 from harmolab.utils.fields.dipole_parameters import *
+from harmolab.efield.far_field import radiated_power
 from harmolab.utils.mesh.gmsh_function import create_hollow_sphere, extract_msh_to_mat
 from harmolab.efield.radiation_gif import create_rotating_gif
 from harmolab.utils.console import console_print
@@ -243,16 +249,17 @@ def deform_sphere_for_radiation_pattern(sphere_points, gain_db, dynamic_range=20
     
     return sphere_points_update
 
-def load_and_prepare_antenna_data(path, mode):
+def load_and_prepare_antenna_data(path, mode, quadrature_order=DEFAULT_QUADRATURE_ORDER):
     """
     Load the hollow sphere, antenna mesh, and current data based on the simulation mode.
-    Calculate and return the basic electromagnetic parameters and dipole data.
+    Calculate and return the basic electromagnetic parameters and the current elements
+    of the radiation integral (Dunavant rule of degree quadrature_order on every triangle).
     """
     # 1. Load sphere geometry
     sphere_points, sphere_triangles = load_or_create_hollow_sphere()
     
     # 2. Load antenna mesh data
-    _, triangles, edges, *_ = DataManager_rwg2.load_data(path.mat_mesh2)
+    points, triangles, edges, _ = DataManager_rwg2.load_data(path.mat_mesh2)
 
     # 3. Load current and specific physical parameters depending on the mode
     if mode == 'scattering':
@@ -270,18 +277,25 @@ def load_and_prepare_antenna_data(path, mode):
     k = omega / light_speed_c
     complex_k = 1j * k
 
-    # 5. Compute dipoles and their moments
-    dipole_center, dipole_moment = compute_dipole_center_moment(triangles, edges, current)
+    # 5. Current elements at the quadrature points of every triangle
+    dipole_center, dipole_moment = compute_quadrature_dipoles(points, triangles, edges, current,
+                                                              order=quadrature_order)
 
     return sphere_points, sphere_triangles, frequency, light_speed_c, eta, complex_k, dipole_center, dipole_moment, feed_powers, impedances
 
 def compute_total_radiated_power(sphere_points, sphere_triangles, eta, complex_k, dipole_moment, dipole_center):
     """
-    Iterate over all the triangles of the surrounding sphere to integrate the Poynting vector
-    and calculate the total radiated power.
+    Total radiated power, and the radiation intensity at the centre of every triangle of the
+    surrounding sphere.
+
+    P_rad is the integral of the far-field intensity over all directions, by the Gauss-Legendre
+    rule in cos theta of far_field.radiated_power (exact to ~1e-10 for these current elements).
+    It used to be the sum of the Poynting flux over the triangles of the sphere mesh, a centroid
+    rule whose error, O(h^2) in the size h of the sphere triangles, reached a few 1e-3.
+
+    Returns (total_power, u_triangles): W, and W/sr at each sphere triangle (for the maximum).
     """
     sphere_total_of_triangles = sphere_triangles.shape[1]
-    total_power = 0
     u_triangles = np.zeros(sphere_total_of_triangles)
     
     # Loop over each triangle to calculate fields and energy
@@ -290,17 +304,11 @@ def compute_total_radiated_power(sphere_points, sphere_triangles, eta, complex_k
         observation_triangle_points = sphere_points[:, tri]
         observation_point = np.sum(observation_triangle_points, axis=1) / 3
         
-        # Calculate electromagnetic fields at the triangle center
-        _, _, _, w, u_triangles[i], _ = compute_e_h_field(observation_point, eta, complex_k, dipole_moment, dipole_center)
-        
-        # Calculate the area of the current triangle
-        v1 = sphere_points[:, tri[0]] - sphere_points[:, tri[1]]
-        v2 = sphere_points[:, tri[2]] - sphere_points[:, tri[1]]
-        area = np.linalg.norm(np.cross(v1, v2)) / 2
-        
-        # Add the contribution of this triangle to the total power
-        total_power += w * area
-        
+        # Radiation intensity at the triangle center
+        _, _, _, _, u_triangles[i], _ = compute_e_h_field(observation_point, eta, complex_k, dipole_moment, dipole_center)
+
+    k = float(np.imag(complex_k))
+    total_power = radiated_power(k, float(np.real(eta)), dipole_moment, dipole_center)
     return total_power, u_triangles
 
 def compute_antenna_efficiency_metrics(total_power, feed_powers, impedances):
@@ -308,7 +316,7 @@ def compute_antenna_efficiency_metrics(total_power, feed_powers, impedances):
     Calculates the radiation efficiency of the antenna.
 
     Args:
-        total_power  : P_rad [W] — integrated Poynting vector over the far-field sphere.
+        total_power  : P_rad [W] — integral of the far-field intensity (compute_total_radiated_power).
         feed_powers  : P_in  [W] — array of per-port active input powers, computed as
                        0.5*Re(V·I*) in calculate_current_radiation().  This is the only
                        formula consistent with the MoM energy identity: for a lossless PEC,
@@ -316,14 +324,15 @@ def compute_antenna_efficiency_metrics(total_power, feed_powers, impedances):
         impedances   : complex input impedances per port [Ω].
 
     Returns:
-        float: Radiation efficiency (0 to 1; should be ≈1.0 for a PEC).
+        float: Radiation efficiency P_rad / P_in, not clipped (≈1.0 for a PEC, below 1 for a
+        lossy conductor; a value above 1 is reported, never hidden).
     """
     feed_powers = np.atleast_1d(feed_powers)
     P_in = float(np.real(np.sum(feed_powers)))   # total active input power [W]
 
     print(f"\n[Power Budget]")
     print(f"  P_in  (0.5*Re(V·I*)) = {P_in:.6e} W")
-    print(f"  P_rad (sphere integ.) = {total_power:.6e} W")
+    print(f"  P_rad (far field)    = {total_power:.6e} W")
 
     if P_in <= 1e-20:
         console_print("  Warning: P_in ≈ 0 — cannot compute efficiency (check mesh and gap geometry).")
@@ -337,13 +346,12 @@ def compute_antenna_efficiency_metrics(total_power, feed_powers, impedances):
         if np.isfinite(z_in):
             console_print(f"  Port {idx}: Z_in = {z_in:.4f} Ω  |  R_in = {np.real(z_in):.4f} Ω")
 
-    # For a PEC, η should be 1.0 ± numerical noise.
-    # Values significantly > 1 indicate a problem upstream (wrong P_in or P_rad).
-    if efficiency_rad > 1.01:
+    # For a PEC, η is 1 to the accuracy of the radiation integral (~1e-6 with the default
+    # Dunavant rule); above 1 + 1e-3 something is wrong upstream (port model, mesh).
+    if efficiency_rad > 1.0 + 1e-3:
         console_print(f"  WARNING: η = {efficiency_rad*100:.2f}% > 100% — energy conservation violated."
-              f"  Check: (1) gap_width vs mesh size, (2) sphere radius vs λ.")
+              f"  Check the port model and that the triangles are small compared with λ.")
 
-    efficiency_rad = min(efficiency_rad, 1.0)
     print(f"  Total Efficiency     = {efficiency_rad*100:.2f} %")
     return efficiency_rad
 

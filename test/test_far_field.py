@@ -181,40 +181,47 @@ def strip_solution():
     return solved_strip()
 
 
-def test_quadrature_dipoles_carry_the_edge_dipole_moments(strip_solution):
+def test_quadrature_dipoles_carry_the_moments_of_the_basis_functions(strip_solution):
     """J is linear on each triangle: any rule integrates it exactly, so the
-    moments of the quadrature points add up to those of the dipole model."""
-    from harmolab.utils.fields.dipole_parameters import (compute_dipole_center_moment,
-                                                          compute_quadrature_dipoles)
+    moments on the two triangles of edge n add up to l_n I_n (c_n- - c_n+),
+    the integral of I_n f_n (which also checks the free vertices)."""
+    from harmolab.utils.fields.dipole_parameters import compute_quadrature_dipoles
 
     mesh, current, *_ = strip_solution
-    _, edge_moment = compute_dipole_center_moment(mesh.triangles, mesh.edges, current)
+    tri = mesh.triangles
+    center = tri.triangles_center
+    n_tri = center.shape[1]
+    edge_moment = mesh.edges.edges_length * current * (center[:, tri.triangles_minus]
+                                                       - center[:, tri.triangles_plus])
     for order in (1, 3, 5, 7):
-        nodes, moment = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges,
-                                                   mesh.vecteurs_rho, current, order=order)
+        nodes, moment = compute_quadrature_dipoles(mesh.points, tri, mesh.edges, current,
+                                                   order=order)
         assert nodes.shape == moment.shape
         np.testing.assert_allclose(moment.sum(axis=1), edge_moment.sum(axis=1),
                                    atol=1e-12 * np.abs(edge_moment).sum())
-    nodes, _ = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges,
-                                          mesh.vecteurs_rho, current, order=1)
-    np.testing.assert_allclose(nodes, mesh.triangles.triangles_center, atol=1e-15)
+        # Edge by edge: one current at a time, the moments of T+ and T- only.
+        for n in (0, len(current) // 2, len(current) - 1):
+            unit = np.zeros_like(current)
+            unit[n] = current[n]
+            _, moment = compute_quadrature_dipoles(mesh.points, tri, mesh.edges, unit, order=order)
+            per_triangle = moment.reshape(3, n_tri, -1).sum(axis=2)
+            np.testing.assert_allclose(per_triangle.sum(axis=1), edge_moment[:, n],
+                                       atol=1e-12 * np.abs(edge_moment[:, n]).sum())
+            assert np.count_nonzero(np.abs(per_triangle).sum(axis=0)) == 2
+    nodes, _ = compute_quadrature_dipoles(mesh.points, tri, mesh.edges, current, order=1)
+    np.testing.assert_allclose(nodes, center, atol=1e-15)
 
 
 def test_radiated_power_equals_the_input_power(strip_solution):
     """A PEC strip in lambda/6.7 cells: the radiation integral of the RWG
-    currents gives P_rad = P_in (to the Dunavant rule, ~1e-6); the dipole model
-    of efield1-3 overestimates it by 3.5 %."""
-    from harmolab.utils.fields.dipole_parameters import (compute_dipole_center_moment,
-                                                          compute_quadrature_dipoles)
+    currents gives P_rad = P_in (to the Dunavant rule, ~1e-6). One dipole per
+    edge, as in Makarov's code, gave 3.5 % too much here."""
+    from harmolab.utils.fields.dipole_parameters import compute_quadrature_dipoles
 
     mesh, current, k, eta, p_in = strip_solution
-    nodes, moment = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges,
-                                               mesh.vecteurs_rho, current)
+    nodes, moment = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges, current)
     exact = far_field_from_dipoles(450e6, k, eta, moment, nodes, cut_step_deg=5)
     assert exact.radiated_power / p_in == pytest.approx(1.0, abs=1e-5)
-    center, edge_moment = compute_dipole_center_moment(mesh.triangles, mesh.edges, current)
-    dipoles = far_field_from_dipoles(450e6, k, eta, edge_moment, center, cut_step_deg=5)
-    assert dipoles.radiated_power / p_in > 1.03
 
 
 def test_pattern_converges_with_the_order(strip_solution):
@@ -228,7 +235,7 @@ def test_pattern_converges_with_the_order(strip_solution):
 
     def intensity(order):
         nodes, moment = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges,
-                                                   mesh.vecteurs_rho, current, order=order)
+                                                   current, order=order)
         return np.sum(np.abs(far_field_vectors(directions, k, eta, moment, nodes)) ** 2, axis=0)
 
     reference = intensity(11)

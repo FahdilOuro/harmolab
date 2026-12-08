@@ -7,7 +7,7 @@ Three current distributions are used throughout, all at 300 MHz (lambda = 1 m):
   pair       two parallel strips, spacing lambda/20, port currents in quasi-opposition
              i_2 = -0.9 exp(+j k d) i_1, beam towards +y      (compensation case,
              representative of superdirectivity); also with ratio 0.99 (stronger
-             compensation) in the power-identity and dipole-comparison tests
+             compensation) in the power-identity and efield-chain tests
 
 Run with  python -m pytest test/optim -v -s  to see the printed measurements.
 """
@@ -23,7 +23,7 @@ from harmolab.optim.objectives import (
 )
 from harmolab.optim.threads import limit_blas_threads
 from harmolab.utils.fields.dipole_parameters import (
-    compute_dipole_center_moment, compute_e_h_field, compute_spherical_e_field,
+    compute_e_h_field, compute_quadrature_dipoles, compute_spherical_e_field,
 )
 from harmolab.utils.impedance.lossy_electric_conductor import calculate_normal_surface_impedance
 from conftest import COPPER_SIGMA
@@ -221,15 +221,15 @@ def test_realized_gain_factorization(half_wave_case):
           f"G_r = {g_r:.5f} ({10 * np.log10(g_r):.3f} dBi)")
 
 
-# --------------------------------------------------------------------------- old chain
-def _dipole_chain(case, op, r_obs=100.0):
+# --------------------------------------------------------------------------- efield chain
+def _efield_chain(case, op, r_obs=100.0):
     """
-    The existing chain: compute_dipole_center_moment + compute_e_h_field at radius
-    r_obs (efield2's sphere radius), but integrated on our Gauss-Legendre x trapezoid
-    grid so that only the dipole approximation differs (efield2 additionally samples
-    a flat-triangle sphere mesh at its centroids; not reproduced here).
+    The chain of the efield modules: compute_quadrature_dipoles (Dunavant degree 5)
+    + compute_e_h_field at radius r_obs (efield2's sphere radius), integrated on our
+    Gauss-Legendre x trapezoid grid.
     """
-    centers, moments = compute_dipole_center_moment(case.mesh.triangles, case.mesh.edges, case.I)
+    m = case.mesh
+    centers, moments = compute_quadrature_dipoles(m.points, m.triangles, m.edges, case.I)
     complex_k = 1j * op.k
     n_t, n_p = op.default_sphere_grid()
     u, w_u = np.polynomial.legendre.leggauss(n_t)
@@ -248,16 +248,24 @@ def _dipole_chain(case, op, r_obs=100.0):
     return p_rad, 4 * np.pi * u_phi / p_rad
 
 
-def test_compare_dipole_approximation(all_cases):
-    print("\n[dipole approximation vs exact integral]  (exact: quad_order 7, P_rad from sphere)")
-    print(f"  {'case':38s} {'P_rad exact':>12s} {'P_rad dip.':>12s} {'rel.':>9s}   "
-          f"{'D_phi exact':>11s} {'D_phi dip.':>11s} {'rel.':>9s}")
+def test_efield_chain_matches_the_exact_integral(all_cases):
+    """
+    The efield modules (Dunavant current elements, full dipole field at 100 m) give
+    the P_rad and the directivity of the exact radiation integral, compensation cases
+    included (the former one-dipole-per-edge model was off by up to several % there).
+    """
+    print("\n[efield chain vs exact integral]  (exact: quad_order 7, P_rad from sphere)")
+    print(f"  {'case':38s} {'P_rad exact':>12s} {'P_rad efield':>12s} {'rel.':>9s}   "
+          f"{'D_phi exact':>11s} {'D_phi efield':>12s} {'rel.':>9s}")
     with limit_blas_threads(1):
         for case in all_cases:
             op = case.operator()
             p_exact = op.radiated_power_sphere(case.I)
             d_exact = _d_phi_plus_y(case, op, p_exact)
-            p_dip, d_dip = _dipole_chain(case, op)
-            print(f"  {case.name:38s} {p_exact:12.5e} {p_dip:12.5e} {(p_dip - p_exact) / p_exact:+9.2e}"
-                  f"   {d_exact:11.5f} {d_dip:11.5f} {(d_dip - d_exact) / d_exact:+9.2e}")
-            assert np.isfinite(p_dip) and np.isfinite(d_dip)
+            p_ef, d_ef = _efield_chain(case, op)
+            print(f"  {case.name:38s} {p_exact:12.5e} {p_ef:12.5e} {(p_ef - p_exact) / p_exact:+9.2e}"
+                  f"   {d_exact:11.5f} {d_ef:12.5f} {(d_ef - d_exact) / d_exact:+9.2e}")
+            assert abs(p_ef - p_exact) / p_exact < 1e-6
+            # D at one point of the 100 m sphere: the finite distance (phase curvature
+            # k L^2 / 8 r ~ 1e-3 rad over the pair) leaves ~1e-4 on the compensated residual.
+            assert abs(d_ef - d_exact) / d_exact < 5e-4
