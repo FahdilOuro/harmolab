@@ -464,6 +464,9 @@ def test_far_field_results(app, window, tmp_path):
     assert polar.name == "polar" and not figures.axison and not guide.axison
     # The angle guide: the axes x, y, z and the angles theta and phi.
     assert {"x", "y", "z", "θ", "φ"} <= {t.get_text() for t in guide.texts}
+    # Where the cuts shown (phi = 0 and 90) read 0° and 90°: +z (shared), +x, +y.
+    marks = [t.get_text() for t in guide.texts if t.get_text().endswith("°")]
+    assert sorted(marks) == ["0°", "90°", "90°"]
     window.result_controls["guide"].setChecked(False)
     assert len(window.figure.axes) == 2
     window.result_controls["guide"].setChecked(True)

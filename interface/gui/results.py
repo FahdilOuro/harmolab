@@ -654,6 +654,11 @@ class PolarCutsView(ResultView):
 # Colours of the x, y, z axes, as the axes of the 3-D view (PyVista: red, green,
 # blue), a little softened; readable on the light and the dark plot backgrounds.
 _AXIS_COLOURS = ("#E0533D", "#2E9B50", "#3D7BE0")
+# Where each cut reads 0° and 90° on the polar plot (its own angle: theta for
+# the phi cuts, phi for theta = 90), as directions (x, y, z).
+_GUIDE_MARKS = {"φ = 0°": (((0, 0, 1), "0°"), ((1, 0, 0), "90°")),
+                "φ = 90°": (((0, 0, 1), "0°"), ((0, 1, 0), "90°")),
+                "θ = 90°": (((1, 0, 0), "0°"), ((0, 1, 0), "90°"))}
 
 
 def _draw_angle_guide(ax, cut_colours, colours, family, factor):
@@ -665,6 +670,9 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor):
     isometric view of the 3-D window), so that it uses the font and colours of
     the plot. The direction r goes sideways (phi = 110 deg), so that neither
     it nor its angles are seen end-on.
+    On the rim of each plane, the directions where its cut reads 0° and 90°
+    on the polar plot, in the colour of the cut (one label for the cuts that
+    share it, in the colour of the text).
     `cut_colours`: short cut name (CUT_NAMES) -> colour.
     """
     azimuth, elevation = np.radians(45.0), np.radians(24.0)
@@ -728,6 +736,30 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor):
         (lx,), (ly,) = screen(middle)
         ax.text(lx, ly, symbol, color=text, family=family, fontsize=10.5 * factor,
                 ha="center", va="center", zorder=6)
+
+    # 0° and 90° of each cut, on the rim of its plane, beside the axis there.
+    marks: dict = {}
+    for name, colour in cut_colours.items():
+        for direction, label in _GUIDE_MARKS[name]:
+            entries = marks.setdefault(direction, {})
+            entries[label] = colour if label not in entries else text   # shared: neutral
+    for direction, entries in marks.items():
+        (px,), (py,) = screen(np.array(direction, float))
+        ax.plot([px], [py], "o", markersize=4 * factor, color=text,
+                markeredgecolor=colours["plot_background"], markeredgewidth=0.8 * factor,
+                zorder=7)
+        along = np.array([px, py]) / math.hypot(px, py)
+        side = np.array([-along[1], along[0]])      # beside the axis, not on its arrow
+        for i, (label, colour) in enumerate(entries.items()):
+            dx, dy = side * (8 + 14 * i) * factor
+            ax.annotate(label, (px, py), xytext=(dx, dy), textcoords="offset points",
+                        ha="left" if dx > 2 else "right" if dx < -2 else "center",
+                        va="bottom" if dy > 2 else "top" if dy < -2 else "center",
+                        color=colour, family=family, fontsize=9 * factor,
+                        fontweight="bold", zorder=7,
+                        bbox={"boxstyle": "round,pad=0.15",
+                              "facecolor": colours["plot_background"], "edgecolor": "none",
+                              "alpha": 0.85})
 
     ax.set_aspect("equal", adjustable="datalim")
     ax.set_xlim(-1.3, 1.3)

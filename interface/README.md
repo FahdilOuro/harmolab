@@ -81,10 +81,14 @@ towards +y). Two results show it:
 - *Far-field cuts (polar)*: the principal cuts ticked (φ = 0°, φ = 90°, θ = 90°; several on the
   same axes, one colour per cut, φ = 0° and 90° by default) on polar axes,
   in place of the 3-D view (as CST's 1-D plots); θ cuts read from −180° to 180° with 0° at the
-  top, the θ = 90° cut alone by φ with 0° on the right (with θ cuts: on their axes, by φ); the θ and φ components can be added. The
-  figure (frequency, main lobe, its direction and −3 dB width, beside the plot or below it on a
-  tall figure) and *Properties* give the main lobe. Its texts use the interface font (Iosevka
-  Aile, registered with Matplotlib by `gui/fonts.py`).
+  top, the θ = 90° cut alone by φ with 0° on the right (with θ cuts: on their axes, by φ); the
+  θ and φ components can be added. The figure gives the main lobe of each cut, its direction and
+  −3 dB width (beside the plot, or below it on a tall figure), as *Properties*. An **angle guide**
+  (on by default, a check box to hide it for a paper) sketches the x, y, z axes in the colours of
+  the 3-D view, the plane of each cut shown in the colour of its curve, with the directions where
+  that cut reads 0° and 90° on the polar plot, and a direction r with θ (from +z) and φ (from +x
+  in the xy plane). Its texts use the interface font (Iosevka Aile, registered with Matplotlib by
+  `gui/fonts.py`).
 
 Their *Properties*: P_rad, P_in, P_rad/P_in (100 % for a PEC antenna, up to the discretisation),
 the maximum directivity and its direction, the maximum gain and realized gain. *File > Export
