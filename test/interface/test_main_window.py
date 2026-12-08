@@ -460,8 +460,14 @@ def test_far_field_results(app, window, tmp_path):
     assert window.show_result("polar_cuts")
     assert window.central.currentWidget() is window.canvas
     assert not window.view_toolbar.isEnabled()                         # no camera on a plot
-    polar, figures = window.figure.axes                                 # the plot, its figures
-    assert polar.name == "polar" and not figures.axison
+    polar, figures, guide = window.figure.axes                          # plot, figures, guide
+    assert polar.name == "polar" and not figures.axison and not guide.axison
+    # The angle guide: the axes x, y, z and the angles theta and phi.
+    assert {"x", "y", "z", "θ", "φ"} <= {t.get_text() for t in guide.texts}
+    window.result_controls["guide"].setChecked(False)
+    assert len(window.figure.axes) == 2
+    window.result_controls["guide"].setChecked(True)
+    polar = window.figure.axes[0]
     # Every text in the font of the interface (not Matplotlib's DejaVu Sans),
     # with the typographic minus sign.
     window.figure.canvas.draw()

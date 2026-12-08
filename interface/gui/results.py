@@ -445,7 +445,8 @@ class PolarCutsView(ResultView):
     kind: str = "plot"
     settings: tuple = tuple(_cut_toggle(key, label, cut != "theta=90")
                             for key, (cut, label) in CUT_SETTINGS.items()) \
-        + _far_field_settings(40.0) + (Toggle("components", "Theta and phi", False),)
+        + _far_field_settings(40.0) + (Toggle("components", "Theta and phi", False),
+                                       Toggle("guide", "Angle guide", True))
 
     def available(self, run) -> bool:
         return run is not None and (run.path / FAR_FIELD_FILENAME).is_file()
@@ -526,7 +527,8 @@ class PolarCutsView(ResultView):
 
         lobes = self.lobes(ctx, values)
         figure.patch.set_facecolor(background)
-        ax, info, wide = _polar_layout(figure, factor, len(cuts), len(components) > 1)
+        ax, info, guide, wide = _polar_layout(figure, factor, len(cuts), len(components) > 1,
+                                              values["guide"])
 
         # Title block, from the top left corner of the figure.
         corner = offset_copy(figure.transFigure, fig=figure, x=16 * factor, y=-14 * factor,
@@ -644,14 +646,102 @@ class PolarCutsView(ResultView):
                                  handlelength=2.6, borderaxespad=0)
             for item in legend.get_texts():
                 item.set_color(text)
+        if guide is not None:
+            _draw_angle_guide(guide, {name: colour for name, colour, _ in table}, colours,
+                              family, factor)
 
 
-def _polar_layout(figure, factor, n_cuts=1, legend=False):
-    """(polar axes, axes of the figures, wide): on a wide figure the figures
-    are beside the plot, on a tall one below it (as a table of n_cuts rows,
-    and a legend line). The margins are in points (title block, angle labels
-    around the circle), so that the text keeps its room at any size: the
-    window draws the plot again when it is resized."""
+# Colours of the x, y, z axes, as the axes of the 3-D view (PyVista: red, green,
+# blue), a little softened; readable on the light and the dark plot backgrounds.
+_AXIS_COLOURS = ("#E0533D", "#2E9B50", "#3D7BE0")
+
+
+def _draw_angle_guide(ax, cut_colours, colours, family, factor):
+    """A small sketch of the angles for the reader: the x, y, z axes, the planes
+    of the cuts shown (in the colours of their curves) and a direction r with
+    its angles, theta from +z and phi from +x in the xy plane (IEEE, as CST).
+
+    Drawn in 2-D (an orthographic view from the first octant, as the
+    isometric view of the 3-D window), so that it uses the font and colours of
+    the plot. The direction r goes sideways (phi = 110 deg), so that neither
+    it nor its angles are seen end-on.
+    `cut_colours`: short cut name (CUT_NAMES) -> colour.
+    """
+    azimuth, elevation = np.radians(45.0), np.radians(24.0)
+    right = np.array([-np.sin(azimuth), np.cos(azimuth), 0.0])
+    up = np.array([-np.sin(elevation) * np.cos(azimuth), -np.sin(elevation) * np.sin(azimuth),
+                   np.cos(elevation)])
+
+    def screen(points):                 # (n, 3) -> x, y on the sheet
+        points = np.atleast_2d(points)
+        return points @ right, points @ up
+
+    def arc(a, b, radius, n=40):        # great-circle arc from unit a to unit b
+        omega = np.arccos(np.clip(np.dot(a, b), -1.0, 1.0))
+        t = np.linspace(0.0, 1.0, n)[:, None]
+        return radius * (np.sin((1 - t) * omega) * a + np.sin(t * omega) * b) / np.sin(omega)
+
+    text, grid = colours["text"], colours["plot_grid"]
+    circle = np.linspace(0.0, 2 * np.pi, 97)
+    planes = {"φ = 0°": lambda t: np.stack([np.cos(t), 0 * t, np.sin(t)], axis=1),     # xz
+              "φ = 90°": lambda t: np.stack([0 * t, np.cos(t), np.sin(t)], axis=1),    # yz
+              "θ = 90°": lambda t: np.stack([np.cos(t), np.sin(t), 0 * t], axis=1)}    # xy
+    for name, colour in cut_colours.items():
+        x, y = screen(planes[name](circle))
+        ax.fill(x, y, color=colour, alpha=0.14, linewidth=0, zorder=1)
+        ax.plot(x, y, color=colour, alpha=0.75, linewidth=1.1 * factor, zorder=2)
+
+    # The axes: the negative halves faint, the positive ones as arrows.
+    unit = np.eye(3)
+    for axis, colour, name in zip(unit, _AXIS_COLOURS, "xyz"):
+        x, y = screen(np.array([-1.0 * axis, 0 * axis]))
+        ax.plot(x, y, color=grid, linewidth=0.9 * factor, zorder=2)
+        (tip_x,), (tip_y,) = screen(1.3 * axis)
+        ax.annotate("", xy=(tip_x, tip_y), xytext=(0, 0),
+                    arrowprops={"arrowstyle": "-|>", "color": colour, "linewidth": 1.6 * factor,
+                                "mutation_scale": 10 * factor, "shrinkA": 0, "shrinkB": 0},
+                    zorder=5)
+        (lx,), (ly,) = screen(1.5 * axis)
+        ax.text(lx, ly, name, color=colour, family=family, fontsize=10 * factor,
+                fontweight="bold", ha="center", va="center", zorder=6)
+
+    # A direction r and its angles.
+    theta, phi = np.radians(50.0), np.radians(110.0)
+    r = np.array([np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta)])
+    foot = np.array([r[0], r[1], 0.0])
+    x, y = screen(np.array([r, foot, [0.0, 0.0, 0.0]]))
+    ax.plot(x, y, color=text, alpha=0.5, linewidth=0.9 * factor, linestyle=(0, (3, 2)),
+            zorder=3)
+    (tip_x,), (tip_y,) = screen(1.15 * r)
+    ax.annotate("", xy=(tip_x, tip_y), xytext=(0, 0),
+                arrowprops={"arrowstyle": "-|>", "color": text, "linewidth": 1.5 * factor,
+                            "mutation_scale": 9 * factor, "shrinkA": 0, "shrinkB": 0},
+                zorder=5)
+    (lx,), (ly,) = screen(1.32 * r)
+    ax.text(lx, ly, "r", color=text, family=family, fontsize=10 * factor, fontstyle="italic",
+            ha="center", va="center", zorder=6)
+    for start, end, radius, symbol in ((unit[2], r, 0.5, "θ"),
+                                       (unit[0], foot / np.linalg.norm(foot), 0.55, "φ")):
+        x, y = screen(arc(start, end, radius))
+        ax.plot(x, y, color=text, linewidth=1.2 * factor, zorder=4)
+        middle = arc(start, end, radius + 0.2, n=3)[1]
+        (lx,), (ly,) = screen(middle)
+        ax.text(lx, ly, symbol, color=text, family=family, fontsize=10.5 * factor,
+                ha="center", va="center", zorder=6)
+
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.set_xlim(-1.3, 1.3)
+    ax.set_ylim(-1.15, 1.5)
+    ax.set_axis_off()
+
+
+def _polar_layout(figure, factor, n_cuts=1, legend=False, guide=False):
+    """(polar axes, axes of the figures, axes of the angle guide or None, wide):
+    on a wide figure the guide and the figures are beside the plot, on a tall
+    one below it (the figures as a table of n_cuts rows, and a legend line;
+    the guide on their right). The margins are in points (title block, angle
+    labels around the circle), so that the text keeps its room at any size:
+    the window draws the plot again when it is resized."""
     width, height = figure.get_size_inches() * 72.0
     wide = width >= 1.25 * height
     head, pad = 60 * factor, 26 * factor
@@ -664,16 +754,24 @@ def _polar_layout(figure, factor, n_cuts=1, legend=False):
         grid = figure.add_gridspec(1, 2, width_ratios=(2.4, 1.0), left=fraction(pad, width),
                                    right=1 - fraction(16 * factor, width), top=top,
                                    bottom=fraction(pad, height), wspace=0.1)
-        return (figure.add_subplot(grid[0, 0], projection="polar"),
-                figure.add_subplot(grid[0, 1]), True)
+        polar = figure.add_subplot(grid[0, 0], projection="polar")
+        if not guide:
+            return polar, figure.add_subplot(grid[0, 1]), None, True
+        column = grid[0, 1].subgridspec(2, 1, height_ratios=(1.3, 1.0), hspace=0.02)
+        return polar, figure.add_subplot(column[1]), figure.add_subplot(column[0]), True
     table = (22 + 18 * n_cuts + (20 if legend else 0)) * factor      # points
+    if guide:
+        table = max(table, 150 * factor)
     bottom = fraction(12 * factor, height)
     available = max((top - bottom) * height - table - pad, table)
     grid = figure.add_gridspec(2, 1, height_ratios=(available, table), left=fraction(pad, width),
                                right=1 - fraction(pad, width), top=top, bottom=bottom,
                                hspace=pad / ((available + table) / 2))
-    return (figure.add_subplot(grid[0, 0], projection="polar"),
-            figure.add_subplot(grid[1, 0]), False)
+    polar = figure.add_subplot(grid[0, 0], projection="polar")
+    if not guide:
+        return polar, figure.add_subplot(grid[1, 0]), None, False
+    row = grid[1, 0].subgridspec(1, 2, width_ratios=(2.0, 1.0), wspace=0.04)
+    return polar, figure.add_subplot(row[0]), figure.add_subplot(row[1]), False
 
 
 def _quiet_angle(curves, high) -> float:

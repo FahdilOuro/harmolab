@@ -231,6 +231,7 @@ FRENCH = {
     "φ = 90° (yz)": "φ = 90° (yz)",
     "θ = 90° (xy)": "θ = 90° (xy)",
     "Theta and phi": "θ et φ",
+    "Angle guide": "Repère des angles",
     "Radiated power P_rad": "Puissance rayonnée P_rad",
     "Accepted power P_in": "Puissance acceptée P_in",
     "P_rad / P_in": "P_rad / P_in",
