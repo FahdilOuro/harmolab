@@ -666,16 +666,17 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor):
     of the cuts shown (in the colours of their curves) and a direction r with
     its angles, theta from +z and phi from +x in the xy plane (IEEE, as CST).
 
-    Drawn in 2-D (an orthographic view from the first octant, as the
-    isometric view of the 3-D window), so that it uses the font and colours of
-    the plot. The direction r goes sideways (phi = 110 deg), so that neither
-    it nor its angles are seen end-on.
+    Drawn in 2-D (an orthographic view from the first octant, x towards the
+    reader as in the figures of textbooks), so that it uses the font and
+    colours of the plot. The direction r is in the first quadrant (theta = 50,
+    phi = 60 deg): the arc of phi stops between +x and +y, before the 90° of
+    the cuts.
     On the rim of each plane, the directions where its cut reads 0° and 90°
     on the polar plot, in the colour of the cut (one label for the cuts that
     share it, in the colour of the text).
     `cut_colours`: short cut name (CUT_NAMES) -> colour.
     """
-    azimuth, elevation = np.radians(45.0), np.radians(24.0)
+    azimuth, elevation = np.radians(30.0), np.radians(20.0)
     right = np.array([-np.sin(azimuth), np.cos(azimuth), 0.0])
     up = np.array([-np.sin(elevation) * np.cos(azimuth), -np.sin(elevation) * np.sin(azimuth),
                    np.cos(elevation)])
@@ -714,7 +715,7 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor):
                 fontweight="bold", ha="center", va="center", zorder=6)
 
     # A direction r and its angles.
-    theta, phi = np.radians(50.0), np.radians(110.0)
+    theta, phi = np.radians(50.0), np.radians(60.0)
     r = np.array([np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta)])
     foot = np.array([r[0], r[1], 0.0])
     x, y = screen(np.array([r, foot, [0.0, 0.0, 0.0]]))
