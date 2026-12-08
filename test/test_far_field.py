@@ -107,3 +107,84 @@ def test_save_and_load(tmp_path, dipoles):
     np.testing.assert_array_equal(again.cuts["phi=0"][2], pattern.cuts["phi=0"][2])
     angles, intensity = again.cut_intensity("theta=90", "phi")
     assert angles.shape == intensity.shape == (73,)
+
+
+# ---------------------------------------------------------------- RWG currents
+
+def solved_strip(n_cells=10, length=1.0, width=0.02, frequency=450e6):
+    """A strip along x (1.5 lambda at 450 MHz) in lambda/6.7 cells, delta gap at
+    x = 0: (mesh, current, k, eta, P_in)."""
+    from harmolab.optim.geometries.planar import tensor_grid_mesh
+    from harmolab.rwg.rwg3 import calculate_z_matrice
+    from harmolab.utils.ports import excitation_vector, port_from_cut
+
+    mesh = tensor_grid_mesh(np.linspace(-length / 2, length / 2, n_cells + 1),
+                            np.array([-width / 2, width / 2]))
+    omega, _, _, c, eta, z = calculate_z_matrice(mesh.points, mesh.triangles, mesh.edges,
+                                                 frequency, use_gpu=False)
+    port = port_from_cut(mesh.points, mesh.triangles, mesh.edges, (0.0, -width / 2, 0.0),
+                         (0.0, width / 2, 0.0), (1.0, 0.0, 0.0), "feed")
+    v = excitation_vector([port], mesh.edges, [1.0])
+    current = np.linalg.solve(z, v)
+    p_in = 0.5 * float(np.real(np.vdot(v, current)))
+    return mesh, current, float(omega / c), float(eta), p_in
+
+
+@pytest.fixture(scope="module")
+def strip_solution():
+    return solved_strip()
+
+
+def test_quadrature_dipoles_carry_the_edge_dipole_moments(strip_solution):
+    """J is linear on each triangle: any rule integrates it exactly, so the
+    moments of the quadrature points add up to those of the dipole model."""
+    from harmolab.utils.fields.dipole_parameters import (compute_dipole_center_moment,
+                                                          compute_quadrature_dipoles)
+
+    mesh, current, *_ = strip_solution
+    _, edge_moment = compute_dipole_center_moment(mesh.triangles, mesh.edges, current)
+    for order in (1, 3, 5, 7):
+        nodes, moment = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges,
+                                                   mesh.vecteurs_rho, current, order=order)
+        assert nodes.shape == moment.shape
+        np.testing.assert_allclose(moment.sum(axis=1), edge_moment.sum(axis=1),
+                                   atol=1e-12 * np.abs(edge_moment).sum())
+    nodes, _ = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges,
+                                          mesh.vecteurs_rho, current, order=1)
+    np.testing.assert_allclose(nodes, mesh.triangles.triangles_center, atol=1e-15)
+
+
+def test_radiated_power_equals_the_input_power(strip_solution):
+    """A PEC strip in lambda/6.7 cells: the radiation integral of the RWG
+    currents gives P_rad = P_in (up to the 2 deg grid, ~1e-4); the dipole model
+    of efield1-3 overestimates it by 3.5 %."""
+    from harmolab.utils.fields.dipole_parameters import (compute_dipole_center_moment,
+                                                          compute_quadrature_dipoles)
+
+    mesh, current, k, eta, p_in = strip_solution
+    nodes, moment = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges,
+                                               mesh.vecteurs_rho, current)
+    exact = far_field_from_dipoles(450e6, k, eta, moment, nodes, cut_step_deg=5)
+    assert exact.radiated_power / p_in == pytest.approx(1.0, abs=5e-4)
+    center, edge_moment = compute_dipole_center_moment(mesh.triangles, mesh.edges, current)
+    dipoles = far_field_from_dipoles(450e6, k, eta, edge_moment, center, cut_step_deg=5)
+    assert dipoles.radiated_power / p_in > 1.03
+
+
+def test_pattern_converges_with_the_order(strip_solution):
+    """The default degree (5) is within 1e-6 of U_max of degree 11."""
+    from harmolab.utils.fields.dipole_parameters import compute_quadrature_dipoles
+
+    mesh, current, k, eta, _ = strip_solution
+    directions = spherical_basis(*np.meshgrid(np.radians(np.arange(0, 181, 5)),
+                                              np.radians(np.arange(0, 360, 5)),
+                                              indexing="ij"))[0].reshape(3, -1)
+
+    def intensity(order):
+        nodes, moment = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges,
+                                                   mesh.vecteurs_rho, current, order=order)
+        return np.sum(np.abs(far_field_vectors(directions, k, eta, moment, nodes)) ** 2, axis=0)
+
+    reference = intensity(11)
+    assert np.abs(intensity(5) - reference).max() < 1e-6 * reference.max()
+    assert np.abs(intensity(1) - reference).max() > 1e-3 * reference.max()   # one point: not enough

@@ -450,7 +450,7 @@ def test_far_field_results(app, window, tmp_path):
     assert window.plotter.scalar_bars.keys() == {"D (dBi)"}
     rows = properties(window)
     assert rows["P_rad / P_in"].endswith("%")
-    assert abs(float(rows["P_rad / P_in"].split()[0]) - 100) < 3      # a PEC strip: no loss
+    assert abs(float(rows["P_rad / P_in"].split()[0]) - 100) < 0.1    # a PEC strip: no loss
     assert rows["Maximum directivity"].startswith("2.")                  # half-wave: 2.15 dBi
     window.result_controls["quantity"].setCurrentIndex(
         window.result_controls["quantity"].findData("realized_gain"))

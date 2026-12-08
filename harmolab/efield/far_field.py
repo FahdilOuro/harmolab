@@ -1,16 +1,29 @@
 """
 Far field of the RWG currents, vectorised: patterns, radiated power, directivity, cuts.
 
-Same model as efield1-3 (harmolab/utils/fields/dipole_parameters.py): every
-RWG edge n is a small dipole of moment m_n = l_n I_n (r_n^c- - r_n^c+) at the
-middle c_n of its two triangle centres. efield2/efield3 evaluate the full
-dipole field at r = 100 m; here the limit r -> infinity is taken, which is the
-far field proper and needs no observation sphere:
+The far field is the radiation integral of the surface current J of the RWG
+basis functions,
 
     E(r) ~ e^{-jkr} / r * F(r_hat),
-    F(r_hat) = (j k eta / 4 pi) sum_n [ (r_hat . m_n) r_hat - m_n ] e^{+j k r_hat . c_n}
+    F(r_hat) = (j k eta / 4 pi) [ (r_hat . N) r_hat - N ],
+    N(r_hat) = int_S J(r') e^{+j k r_hat . r'} dS'
 
-(the e^{+j omega t} convention of the solver). F is in volts; the radiation
+(the e^{+j omega t} convention of the solver), computed by a Dunavant rule on
+every triangle: a sum over current elements m_q = w_q A_T J(r_q) at the
+quadrature points c_q (harmolab/utils/fields/dipole_parameters.py,
+compute_quadrature_dipoles),
+
+    F(r_hat) = (j k eta / 4 pi) sum_q [ (r_hat . m_q) r_hat - m_q ] e^{+j k r_hat . c_q}.
+
+The dipole model of efield1-3 (one dipole per RWG edge, m_n = l_n I_n
+(r_n^c- - r_n^c+) at the middle c_n of its two triangle centres) is the same
+sum with the phase frozen over each basis function: it overestimates P_rad by
+O((k d)^2) (+1 % for lambda/14 cells, +6 % for lambda/8) and stays available
+(far_field_pattern(..., quadrature_order=None)) for comparison. efield2/efield3
+evaluate the full dipole field at r = 100 m; here the limit r -> infinity is
+taken, which is the far field proper and needs no observation sphere.
+
+F is in volts; the radiation
 intensity is U = |F|^2 / (2 eta) (W/sr), the directivity D = 4 pi U / P_rad
 with P_rad the integral of U over the sphere.
 
@@ -31,6 +44,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from harmolab.utils.fields.dipole_parameters import DEFAULT_QUADRATURE_ORDER
 
 # Elements of a block of the direction x dipole product: bounds the memory
 # (complex128: 16 bytes each, ~ 64 MB per array at 4e6).
@@ -241,22 +256,32 @@ def far_field_from_dipoles(frequency, k, eta, dipole_moment, dipole_center, *,
                            f_theta=f_theta, f_phi=f_phi, radiated_power=power, cuts=cuts)
 
 
-def far_field_pattern(path, *, theta_step_deg=2.0, phi_step_deg=2.0, cut_step_deg=0.5):
+def far_field_pattern(path, *, theta_step_deg=2.0, phi_step_deg=2.0, cut_step_deg=0.5,
+                      quadrature_order=DEFAULT_QUADRATURE_ORDER):
     """
     The far field of a solved radiation problem, from its files.
 
     path: the namespace of setup_save_file_paths (path.mat_mesh2 and
     path.mat_current are read). Grid steps in degrees: 2 deg gives P_rad to
-    better than 0.1 % for usual antennas; the cuts are sampled every 0.5 deg.
+    about 1e-4 for usual antennas; the cuts are sampled every 0.5 deg.
+    quadrature_order: degree of the Dunavant rule on every triangle (the
+    radiation integral of the RWG currents, compute_quadrature_dipoles); None
+    for the dipole model of efield1-3 (one dipole per edge, which
+    overestimates P_rad by O((k d)^2): kept for comparison).
     """
     from harmolab.rwg.rwg2 import DataManager_rwg2
     from harmolab.rwg.rwg4 import DataManager_rwg4
-    from harmolab.utils.fields.dipole_parameters import compute_dipole_center_moment
+    from harmolab.utils.fields.dipole_parameters import (compute_dipole_center_moment,
+                                                          compute_quadrature_dipoles)
 
-    _, triangles, edges, *_ = DataManager_rwg2.load_data(path.mat_mesh2)
+    points, triangles, edges, rho = DataManager_rwg2.load_data(path.mat_mesh2)
     frequency, omega, _, _, light_speed_c, eta, _, current, *_ = DataManager_rwg4.load_data(
         path.mat_current, radiation=True)
-    center, moment = compute_dipole_center_moment(triangles, edges, current)
+    if quadrature_order is None:
+        center, moment = compute_dipole_center_moment(triangles, edges, current)
+    else:
+        center, moment = compute_quadrature_dipoles(points, triangles, edges, rho, current,
+                                                    order=quadrature_order)
     k = float(omega / light_speed_c)
     return far_field_from_dipoles(float(frequency), k, float(eta), moment, center,
                                   theta_step_deg=theta_step_deg, phi_step_deg=phi_step_deg,

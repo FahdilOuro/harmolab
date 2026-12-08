@@ -70,9 +70,11 @@ tool bar is built from them), its *Properties* rows and its drawing; a new resul
 class in `RESULT_VIEWS`.
 
 **Far field.** Every run also computes the far field of its currents
-(`harmolab/efield/far_field.py`: the equivalent dipoles of efield1-3, taken at r → ∞, on a θ-φ
-grid of 2° and the three principal cuts at 0.5°), with the IEEE / CST angles (θ from +z, φ from +x
-towards +y). Two results show it:
+(`harmolab/efield/far_field.py`: the radiation integral of the RWG currents, by a Dunavant rule
+of degree 5 on every triangle, taken at r → ∞, on a θ-φ grid of 2° and the three principal cuts
+at 0.5°), with the IEEE / CST angles (θ from +z, φ from +x towards +y). Runs made before
+2026-12-08 used the dipole model of efield1-3 (one dipole per edge), which overestimates P_rad
+(+1 % to +6 % on coarse meshes): run them again. Two results show it:
 
 - *Far-field pattern (3D)*: a surface around the antenna whose distance from the centre and
   colour give the quantity — directivity (4πU/P_rad), gain (4πU/P_in, IEEE) or realized gain
@@ -90,7 +92,7 @@ towards +y). Two results show it:
   in the xy plane). Its texts use the interface font (Iosevka Aile, registered with Matplotlib by
   `gui/fonts.py`).
 
-Their *Properties*: P_rad, P_in, P_rad/P_in (100 % for a PEC antenna, up to the discretisation),
+Their *Properties*: P_rad, P_in, P_rad/P_in (100 % for a PEC antenna, to about 0.01 %: the 2° grid),
 the maximum directivity and its direction, the maximum gain and realized gain. *File > Export
 image* writes the cuts with Matplotlib (PNG, or SVG/PDF/EPS fully vector).
 

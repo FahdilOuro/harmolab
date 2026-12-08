@@ -168,7 +168,8 @@ def test_far_field_of_the_half_wave_dipole(project, direct_result):
     assert abs(np.sin(theta) * np.sin(phi)) < 1e-9          # r_hat . y = 0: broadside
     _, broadside = pattern.cut_intensity("phi=0")             # the xz plane: flat
     np.testing.assert_allclose(4 * np.pi * broadside / pattern.radiated_power, d_max, rtol=2e-3)
-    assert pattern.radiated_power == pytest.approx(run.accepted_power, rel=0.03)
+    # The radiation integral of the RWG currents (not the dipole model): to the grid.
+    assert pattern.radiated_power == pytest.approx(run.accepted_power, rel=1e-3)
     assert run.far_field["max_directivity"] == pytest.approx(d_max)
     assert run.far_field["radiated_power"] == pytest.approx(pattern.radiated_power)
     angles, intensity = pattern.cut_intensity("phi=90")      # yz plane: the strip's axis
