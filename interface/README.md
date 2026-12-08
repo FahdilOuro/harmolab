@@ -88,8 +88,9 @@ at 0.5°), with the IEEE / CST angles (θ from +z, φ from +x towards +y). Runs 
   −3 dB width (beside the plot, or below it on a tall figure), as *Properties*. An **angle guide**
   (on by default, a check box to hide it for a paper) sketches the x, y, z axes in the colours of
   the 3-D view, the plane of each cut shown in the colour of its curve, with the directions where
-  that cut reads 0° and 90° on the polar plot, and a direction r with θ (from +z) and φ (from +x
-  in the xy plane). Its texts use the interface font (Iosevka Aile, registered with Matplotlib by
+  that cut reads 0° and 90° on the polar plot, a direction r with θ (from +z) and φ (from +x
+  in the xy plane), and the antenna where it is relative to the origin (true orientation and
+  proportions, in a neutral grey over the axes) with its feeds in orange. Its texts use the interface font (Iosevka Aile, registered with Matplotlib by
   `gui/fonts.py`).
 
 Their *Properties*: P_rad, P_in, P_rad/P_in (100 % for a PEC antenna, to about 0.01 %: the 2° grid),

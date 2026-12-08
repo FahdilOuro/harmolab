@@ -647,8 +647,11 @@ class PolarCutsView(ResultView):
             for item in legend.get_texts():
                 item.set_color(text)
         if guide is not None:
+            feeds = [port["point"] for port in (ctx.run.inputs or {}).get("ports", [])
+                     if "point" in port]
+            antenna = None if ctx.mesh is None else (ctx.mesh.points, ctx.mesh.triangles)
             _draw_angle_guide(guide, {name: colour for name, colour, _ in table}, colours,
-                              family, factor)
+                              family, factor, antenna=antenna, feeds=feeds)
 
 
 # Colours of the x, y, z axes, as the axes of the 3-D view (PyVista: red, green,
@@ -661,7 +664,7 @@ _GUIDE_MARKS = {"φ = 0°": (((0, 0, 1), "0°"), ((1, 0, 0), "90°")),
                 "θ = 90°": (((1, 0, 0), "0°"), ((0, 1, 0), "90°"))}
 
 
-def _draw_angle_guide(ax, cut_colours, colours, family, factor):
+def _draw_angle_guide(ax, cut_colours, colours, family, factor, antenna=None, feeds=()):
     """A small sketch of the angles for the reader: the x, y, z axes, the planes
     of the cuts shown (in the colours of their curves) and a direction r with
     its angles, theta from +z and phi from +x in the xy plane (IEEE, as CST).
@@ -671,6 +674,15 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor):
     colours of the plot. The direction r is in the first quadrant (theta = 50,
     phi = 60 deg): the arc of phi stops between +x and +y, before the 90° of
     the cuts.
+
+    The antenna (`antenna`: points (N, 3), triangles (M, 3)) is drawn where it
+    is, with its true orientation and proportions, scaled as a whole so that
+    its farthest point from the origin (where theta and phi are measured)
+    sits at 3/4 of the radius of the planes; its feeds (`feeds`: points) as
+    the orange dots of the 3-D view. Its colour is neutral (a metal grey made
+    from the text and background colours), so that it reads as the object,
+    apart from the coloured planes and the axes.
+
     On the rim of each plane, the directions where its cut reads 0° and 90°
     on the polar plot, in the colour of the cut (one label for the cuts that
     share it, in the colour of the text).
@@ -699,6 +711,9 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor):
         x, y = screen(planes[name](circle))
         ax.fill(x, y, color=colour, alpha=0.14, linewidth=0, zorder=1)
         ax.plot(x, y, color=colour, alpha=0.75, linewidth=1.1 * factor, zorder=2)
+
+    if antenna is not None:
+        _draw_guide_antenna(ax, screen, antenna, feeds, colours, factor)
 
     # The axes: the negative halves faint, the positive ones as arrows.
     unit = np.eye(3)
@@ -766,6 +781,34 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor):
     ax.set_xlim(-1.3, 1.3)
     ax.set_ylim(-1.15, 1.5)
     ax.set_axis_off()
+
+
+def _draw_guide_antenna(ax, screen, antenna, feeds, colours, factor):
+    """The antenna and its feeds in the angle guide (see _draw_angle_guide)."""
+    from matplotlib.collections import PolyCollection
+    from matplotlib.colors import to_rgb
+
+    points, triangles = (np.asarray(a) for a in antenna)
+    reach = float(np.linalg.norm(points, axis=1).max())
+    if not np.isfinite(reach) or reach <= 0:
+        return
+    scale = 0.75 / reach
+    x, y = screen(points * scale)
+    text = np.array(to_rgb(colours["text"]))
+    background = np.array(to_rgb(colours["plot_background"]))
+    metal = 0.55 * text + 0.45 * background
+    faces = np.stack([x[triangles], y[triangles]], axis=-1)            # (M, 3, 2)
+    # Faces and their outline in the same colour: a thin strip stays visible
+    # as a line of the outline's width. Over the axes (an antenna often lies
+    # along one, as a strip along y): it is the object the reader looks for;
+    # the arrow heads, farther out, stay visible.
+    ax.add_collection(PolyCollection(faces, facecolors=[metal], edgecolors=[metal],
+                                     linewidths=2.4 * factor, joinstyle="round", zorder=5.5))
+    for feed in feeds:
+        (fx,), (fy,) = screen(np.asarray(feed, float) * scale)
+        ax.plot([fx], [fy], "o", markersize=5 * factor, color=colours["port"],
+                markeredgecolor=colours["plot_background"], markeredgewidth=0.8 * factor,
+                zorder=6.5)
 
 
 def _polar_layout(figure, factor, n_cuts=1, legend=False, guide=False):

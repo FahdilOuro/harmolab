@@ -464,6 +464,10 @@ def test_far_field_results(app, window, tmp_path):
     assert polar.name == "polar" and not figures.axison and not guide.axison
     # The angle guide: the axes x, y, z and the angles theta and phi.
     assert {"x", "y", "z", "θ", "φ"} <= {t.get_text() for t in guide.texts}
+    # The antenna, one face per triangle of the mesh shown.
+    from matplotlib.collections import PolyCollection
+    antenna = [c for c in guide.collections if isinstance(c, PolyCollection)]
+    assert len(antenna) == 1 and len(antenna[0].get_paths()) == window.mesh.n_triangles
     # Where the cuts shown (phi = 0 and 90) read 0° and 90°: +z (shared), +x, +y.
     marks = [t.get_text() for t in guide.texts if t.get_text().endswith("°")]
     assert sorted(marks) == ["0°", "90°", "90°"]
