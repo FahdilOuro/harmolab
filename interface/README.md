@@ -93,7 +93,8 @@ at 0.5°), with the IEEE / CST angles (θ from +z, φ from +x towards +y). Runs 
   proportions, in a neutral grey over the axes) with its feeds in orange. Its texts use the interface font (Iosevka Aile, registered with Matplotlib by
   `gui/fonts.py`).
 
-Their *Properties*: P_rad, P_in, P_rad/P_in (100 % for a PEC antenna, to about 0.01 %: the 2° grid),
+Their *Properties*: P_rad, P_in, P_rad/P_in (100 % for a PEC antenna: P_rad is integrated by
+Gauss-Legendre in cos θ on its own rule, not on the 2° grid of the display, to ~1e-6),
 the maximum directivity and its direction, the maximum gain and realized gain. *File > Export
 image* writes the cuts with Matplotlib (PNG, or SVG/PDF/EPS fully vector).
 

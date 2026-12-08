@@ -137,7 +137,8 @@ def integrate_over_sphere(theta, phi, values):
     theta: n_theta angles from 0 to pi included (uniform); phi: n_phi angles
     uniform over [0, 2 pi), 2 pi excluded (the grid of pattern_grid). The
     trapezoidal rule in theta (sin theta weight) and the periodic rectangle
-    rule in phi; both converge fast for the smooth patterns of an antenna.
+    rule in phi. The trapezoid in theta is only O(h^2): 1.4e-4 on P_rad at
+    2 deg; radiated_power uses Gauss-Legendre instead (power_quadrature).
     """
     theta = np.asarray(theta, float)
     values = np.asarray(values, float)
@@ -147,6 +148,50 @@ def integrate_over_sphere(theta, phi, values):
     weights[[0, -1]] *= 0.5          # trapezoid: half steps at the ends
     d_phi = 2 * np.pi / len(phi)
     return float(np.sum(weights[:, None] * values) * d_phi)
+
+
+# Degree of the field above k R in power_quadrature: the far field of currents
+# inside a sphere of radius R is band-limited to degree ~ k R in spherical
+# harmonics, with a tail that falls faster than exponentially past it. On the
+# strips of the interface runs (k R = 16 to 21): +0 leaves 4e-3, +5 leaves 4e-6,
+# +10 and above agree to 1e-10 (the 2 deg trapezoid grid: 1.4e-4).
+EXCESS_DEGREE = 10
+
+
+def power_quadrature(k, radius, excess=EXCESS_DEGREE):
+    """
+    (directions (3, M), weights (M,)): a rule on the unit sphere for the
+    radiated power, sum_i w_i U(r_i) = int U dOmega.
+
+    Gauss-Legendre in u = cos(theta) with L + 1 nodes (exact for polynomials
+    of degree 2 L + 1 in u) times the periodic trapezoid in phi with 2 L + 2
+    points (exact for e^{j m phi}, |m| <= 2 L + 1), L = ceil(k R) + excess:
+    exact for |F|^2 when F is band-limited to degree L, as is the far field of
+    currents inside a sphere of radius `radius` (up to its tail past k R).
+    The poles are not nodes, so the basis of theta and phi is never needed.
+    """
+    degree = int(np.ceil(k * radius)) + int(excess)
+    u, w_u = np.polynomial.legendre.leggauss(degree + 1)
+    n_phi = 2 * degree + 2
+    phi = np.arange(n_phi) * (2 * np.pi / n_phi)
+    directions = spherical_basis(np.arccos(u)[:, None], phi[None, :])[0].reshape(3, -1)
+    weights = np.repeat(w_u * (2 * np.pi / n_phi), n_phi)
+    return directions, weights
+
+
+def radiated_power(k, eta, dipole_moment, dipole_center, *, excess=EXCESS_DEGREE):
+    """
+    P_rad (W) of a set of dipoles: the integral of U = |F|^2 / (2 eta) over the
+    sphere by power_quadrature. The dipoles are first moved by their mean
+    position (|F| does not change), so that R, and the number of directions,
+    is the smallest.
+    """
+    center = np.asarray(dipole_center, dtype=float).reshape(3, -1)
+    center = center - center.mean(axis=1, keepdims=True)
+    radius = float(np.linalg.norm(center, axis=0).max()) if center.size else 0.0
+    directions, weights = power_quadrature(k, radius, excess)
+    field = far_field_vectors(directions, k, eta, dipole_moment, center)
+    return float(weights @ np.sum(np.abs(field) ** 2, axis=0)) / (2 * eta)
 
 
 def pattern_grid(theta_step_deg=2.0, phi_step_deg=2.0):
@@ -186,7 +231,8 @@ class FarFieldPattern:
 
     theta (n_theta,), phi (n_phi,): radians; f_theta, f_phi (n_theta, n_phi),
     complex, V. cuts: key of CUTS -> (angles (M,) radians, f_theta, f_phi (M,)).
-    radiated_power: W, the integral of U over the grid.
+    radiated_power: W, the integral of U over the sphere (radiated_power:
+    Gauss-Legendre in cos theta, exact to ~1e-10, not the display grid).
     """
     frequency: float
     eta: float
@@ -245,7 +291,8 @@ def far_field_from_dipoles(frequency, k, eta, dipole_moment, dipole_center, *,
     theta, phi = pattern_grid(theta_step_deg, phi_step_deg)
     tt, pp = np.meshgrid(theta, phi, indexing="ij")
     f_theta, f_phi = far_field_components(tt, pp, k, eta, dipole_moment, dipole_center)
-    power = integrate_over_sphere(theta, phi, polarisation_component(f_theta, f_phi) / (2 * eta))
+    # P_rad on its own rule (Gauss-Legendre in cos theta), not on the display grid.
+    power = radiated_power(k, eta, dipole_moment, dipole_center)
     angles = np.arange(int(round(360.0 / cut_step_deg)) + 1) * np.deg2rad(cut_step_deg)
     cuts = {}
     for cut in CUTS:
@@ -262,8 +309,9 @@ def far_field_pattern(path, *, theta_step_deg=2.0, phi_step_deg=2.0, cut_step_de
     The far field of a solved radiation problem, from its files.
 
     path: the namespace of setup_save_file_paths (path.mat_mesh2 and
-    path.mat_current are read). Grid steps in degrees: 2 deg gives P_rad to
-    about 1e-4 for usual antennas; the cuts are sampled every 0.5 deg.
+    path.mat_current are read). Grid steps in degrees: the grid of the
+    pattern shown (2 deg) and of the cuts (0.5 deg); P_rad has its own rule
+    (radiated_power, Gauss-Legendre in cos theta), exact to ~1e-10.
     quadrature_order: degree of the Dunavant rule on every triangle (the
     radiation integral of the RWG currents, compute_quadrature_dipoles); None
     for the dipole model of efield1-3 (one dipole per edge, which

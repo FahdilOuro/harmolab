@@ -6,7 +6,7 @@ import pytest
 from harmolab.efield.far_field import (
     CUTS, FarFieldPattern, angles_of, cut_directions, far_field_components,
     far_field_from_dipoles, far_field_vectors, integrate_over_sphere, pattern_grid,
-    polarisation_component, spherical_basis,
+    polarisation_component, power_quadrature, radiated_power, spherical_basis,
 )
 from harmolab.utils.fields.dipole_parameters import compute_e_h_field
 
@@ -40,7 +40,7 @@ def test_short_dipole_directivity_and_power():
     moment = np.array([[0.0], [0.0], [2e-3 + 1e-3j]])
     pattern = far_field_from_dipoles(3e8, K, ETA, moment, np.zeros((3, 1)))
     expected_power = ETA * K ** 2 * np.abs(moment[2, 0]) ** 2 / (12 * np.pi)
-    assert pattern.radiated_power == pytest.approx(expected_power, rel=1e-3)
+    assert pattern.radiated_power == pytest.approx(expected_power, rel=1e-12)
     d_max, theta, _ = pattern.max_directivity()
     assert d_max == pytest.approx(1.5, rel=1e-3) and theta == pytest.approx(np.pi / 2)
     np.testing.assert_allclose(pattern.directivity(), 1.5 * np.sin(pattern.theta[:, None]) ** 2
@@ -94,6 +94,52 @@ def test_sphere_integral_of_one_is_four_pi():
     theta, phi = pattern_grid(5.0, 5.0)
     assert integrate_over_sphere(theta, phi, np.ones((theta.size, phi.size))) == \
         pytest.approx(4 * np.pi, rel=2e-3)
+
+
+def analytic_power(k, eta, moment, center):
+    """P_rad of dipoles in closed form: |F|^2 = (k eta / 4 pi)^2 sum_mn
+    m_m^* . (I - r r) m_n e^{jk r.(c_n - c_m)}, and
+    int (I - r r) e^{jk r.d} dOmega = 4 pi [(j0 - j1/x) I + j2 d d], x = k |d|."""
+    from scipy.special import spherical_jn
+
+    total = 0.0
+    for m in range(moment.shape[1]):
+        for n in range(moment.shape[1]):
+            d = center[:, n] - center[:, m]
+            x = k * np.linalg.norm(d)
+            if x < 1e-12:
+                kernel = (2.0 / 3.0) * np.eye(3)
+            else:
+                unit = d / np.linalg.norm(d)
+                kernel = ((spherical_jn(0, x) - spherical_jn(1, x) / x) * np.eye(3)
+                          + spherical_jn(2, x) * np.outer(unit, unit))
+            total += np.real(moment[:, m].conj() @ kernel @ moment[:, n])
+    return 4 * np.pi * total * (k * eta / (4 * np.pi)) ** 2 / (2 * eta)
+
+
+def test_radiated_power_is_exact_for_any_dipoles(dipoles):
+    """Gauss-Legendre in cos theta (power_quadrature): P_rad of 25 dipoles spread
+    over 2.5 wavelengths, against the closed form, to 1e-10; the 2 deg trapezoid
+    grid of the display is only good to ~1e-4."""
+    moment, center = dipoles
+    center = 12 * center                                   # k R ~ 15, as a long strip
+    expected = analytic_power(K, ETA, moment, center)
+    assert radiated_power(K, ETA, moment, center) == pytest.approx(expected, rel=1e-10)
+    theta, phi = pattern_grid(2.0, 2.0)
+    tt, pp = np.meshgrid(theta, phi, indexing="ij")
+    grid = integrate_over_sphere(theta, phi, polarisation_component(
+        *far_field_components(tt, pp, K, ETA, moment, center)) / (2 * ETA))
+    assert abs(grid / expected - 1) > 1e-6                 # what the old rule left
+
+
+def test_power_quadrature_weights():
+    """4 pi in all; exact for a polynomial of the band (cos^2 theta: 4 pi / 3)."""
+    directions, weights = power_quadrature(K, 0.0, excess=3)
+    assert weights.sum() == pytest.approx(4 * np.pi, rel=1e-14)
+    assert weights @ directions[2] ** 2 == pytest.approx(4 * np.pi / 3, rel=1e-14)
+    assert weights @ (directions[0] ** 2 * directions[1] ** 2) == pytest.approx(
+        4 * np.pi / 15, rel=1e-13)
+    assert np.allclose(np.linalg.norm(directions, axis=0), 1.0)
 
 
 def test_save_and_load(tmp_path, dipoles):
@@ -156,7 +202,7 @@ def test_quadrature_dipoles_carry_the_edge_dipole_moments(strip_solution):
 
 def test_radiated_power_equals_the_input_power(strip_solution):
     """A PEC strip in lambda/6.7 cells: the radiation integral of the RWG
-    currents gives P_rad = P_in (up to the 2 deg grid, ~1e-4); the dipole model
+    currents gives P_rad = P_in (to the Dunavant rule, ~1e-6); the dipole model
     of efield1-3 overestimates it by 3.5 %."""
     from harmolab.utils.fields.dipole_parameters import (compute_dipole_center_moment,
                                                           compute_quadrature_dipoles)
@@ -165,7 +211,7 @@ def test_radiated_power_equals_the_input_power(strip_solution):
     nodes, moment = compute_quadrature_dipoles(mesh.points, mesh.triangles, mesh.edges,
                                                mesh.vecteurs_rho, current)
     exact = far_field_from_dipoles(450e6, k, eta, moment, nodes, cut_step_deg=5)
-    assert exact.radiated_power / p_in == pytest.approx(1.0, abs=5e-4)
+    assert exact.radiated_power / p_in == pytest.approx(1.0, abs=1e-5)
     center, edge_moment = compute_dipole_center_moment(mesh.triangles, mesh.edges, current)
     dipoles = far_field_from_dipoles(450e6, k, eta, edge_moment, center, cut_step_deg=5)
     assert dipoles.radiated_power / p_in > 1.03
