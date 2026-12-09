@@ -647,11 +647,23 @@ class PolarCutsView(ResultView):
             for item in legend.get_texts():
                 item.set_color(text)
         if guide is not None:
-            feeds = [port["point"] for port in (ctx.run.inputs or {}).get("ports", [])
-                     if "point" in port]
+            feeds = [feed for feed in map(_feed_point, (ctx.run.inputs or {}).get("ports", []))
+                     if feed is not None]
             antenna = None if ctx.mesh is None else (ctx.mesh.points, ctx.mesh.triangles)
             _draw_angle_guide(guide, {name: colour for name, colour, _ in table}, colours,
                               family, factor, antenna=antenna, feeds=feeds)
+
+
+def _feed_point(port: dict):
+    """Where a port of run.json feeds the antenna: its point (one edge), the
+    middle of its cut, or the centre of its gap; None if unknown."""
+    if "point" in port:
+        return port["point"]
+    if "feed_point" in port:
+        return port["feed_point"]
+    if "p_start" in port and "p_end" in port:
+        return [0.5 * (a + b) for a, b in zip(port["p_start"], port["p_end"])]
+    return None
 
 
 # Colours of the x, y, z axes, as the axes of the 3-D view (PyVista: red, green,

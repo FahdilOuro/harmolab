@@ -53,7 +53,7 @@ after an installation). The main window then takes its place, maximized and alre
 
 1. *File > New project…*, then *File > Import mesh…* (a `.msh` file in metres).
 2. *Simulation > Add port…*: the type, a name, where the port is, the direction of the current
-   at the port, and the source voltage. Two types:
+   at the port, and the source voltage. Three types:
    - *Delta gap on one RWG edge*: a point; the solver feeds the edge across the direction
      nearest to it.
    - *Delta gap on a cut across the conductor*: the start and the end of the cut; the solver
@@ -61,6 +61,15 @@ after an installation). The main window then takes its place, maximized and alre
      line of mesh edges from one side of the conductor to the other (to 1 µm). For a new port
      the dialog proposes the cut across the middle of the mesh's narrowest extent (the width
      of a strip), the current along its longest one.
+   - *Enhanced gap (Ding et al. 2013)*: the centre of the gap, its axis (+x, +y or +z, the
+     direction of positive current) and its width W; the solver applies a uniform field V / W
+     along the axis in the cube of side W centred on the point, and feeds every RWG function
+     with a triangle in the cube (the parts of triangles cut by the cube exactly). The cube
+     must take the whole cross-section of the conductor at the feed: W at least its width,
+     otherwise the dialog, the port's *Properties* and the console warn that the input
+     impedance is wrong (the solver's `GapSourceWarning`). For a new port, W is the
+     mesh's narrowest extent. A current along −x, −y or −z is the same gap with 180° added to
+     the phase.
 
    The dialog shows at once the mesh edges the solver will feed (highlighted in the 3-D view);
    OK stays disabled while the port finds no edge, with the solver's reason. The geometry must
@@ -117,8 +126,8 @@ Gauss-Legendre in cos θ on its own rule, not on the 2° grid of the display, to
 the maximum directivity and its direction, the maximum gain and realized gain. *File > Export
 image* writes the cuts with Matplotlib (PNG, or SVG/PDF/EPS fully vector).
 
-Ports are drawn in the orange of the logo's arrow (the excitation), the feed edge and an arrow
-along the current; the port being placed in the dialog is yellow.
+Ports are drawn in the orange of the logo's arrow (the excitation), the feed edges (an enhanced
+gap: the outline of its cube) and an arrow along the current; the port being placed in the dialog is yellow.
 
 **Views.** *View > Standard views* and the tool bar above the view, with FreeCAD's keys, on the
 main keyboard or the keypad:
@@ -168,13 +177,13 @@ format does **not** prescribe them.
 
 ---
 
-## Schema — version 3
+## Schema — version 4
 
 A project with a mesh, one port and the study:
 
 ```json
 {
-  "format_version": 3,
+  "format_version": 4,
   "name": "Strip dipole",
   "created": "2026-12-01T14:32:11+01:00",
   "modified": "2026-12-01T15:07:42+01:00",
@@ -206,7 +215,7 @@ A project just created:
 
 ```json
 {
-  "format_version": 3,
+  "format_version": 4,
   "name": "New project",
   "created": "2026-12-01T14:32:11+01:00",
   "modified": "2026-12-01T14:32:11+01:00",
@@ -225,7 +234,7 @@ A *number* is a JSON integer or decimal number, finite (`NaN` and `Infinity` are
 
 | Field | Type | Rule |
 |-------|------|------|
-| `format_version` | integer | `3` for this schema (`1` and `2` are read and converted, see [Versioning](#versioning)). JSON `true`/`false` and `3.0` are not accepted. |
+| `format_version` | integer | `4` for this schema (`1` to `3` are read and converted, see [Versioning](#versioning)). JSON `true`/`false` and `4.0` are not accepted. |
 | `name` | string | Display name, not empty (after removing surrounding spaces). Free text, accents allowed. Independent of the directory name: renaming or moving the directory does not change it, and the two may differ. |
 | `created` | string | Date and time of creation, ISO 8601 **with UTC offset**, to the second (`2026-11-17T14:32:11+01:00`). Written once, never changed. |
 | `modified` | string | Same format. Set to the current time on **every save**. |
@@ -245,6 +254,7 @@ Each entry of `ports` is an object whose keys depend on its `type`, exactly thes
 |--------|------|------|
 | `"delta_gap_edge"` | delta gap on one RWG edge (`harmolab.utils.ports.DeltaGapEdge`) | `name`, `type`, `point`, `direction`, `amplitude`, `phase_deg` |
 | `"delta_gap_cut"` (since version 3) | delta gap on every RWG edge of a cut across the conductor (`harmolab.utils.ports.DeltaGapCut`) | `name`, `type`, `p_start`, `p_end`, `direction`, `amplitude`, `phase_deg` |
+| `"enhanced_gap"` (since version 4) | enhanced gap of Ding et al. 2013 (`harmolab.utils.ports.EnhancedGap`) | `name`, `type`, `feed_point`, `axis`, `gap_width`, `amplitude`, `phase_deg` |
 
 | Field | Type | Rule |
 |-------|------|------|
@@ -252,7 +262,10 @@ Each entry of `ports` is an object whose keys depend on its `type`, exactly thes
 | `type` | string | One of the types above. |
 | `point` | list of 3 numbers | One edge: point near the feed, in metres. |
 | `p_start`, `p_end` | lists of 3 numbers | Cut: its two ends, in metres, two different points. |
-| `direction` | list of 3 numbers | Direction of positive current through the port, not the zero vector; its length does not matter. |
+| `feed_point` | list of 3 numbers | Enhanced gap: centre of the gap cube, in metres. |
+| `axis` | string | Enhanced gap: `"x"`, `"y"` or `"z"`; the positive current is along +axis. |
+| `gap_width` | number | Enhanced gap: W, side of the gap cube, in metres, > 0. |
+| `direction` | list of 3 numbers | One edge, cut: direction of positive current through the port, not the zero vector; its length does not matter. |
 | `amplitude` | number | Source voltage, peak value in volts (the solver's convention: P = ½ Re(v i*)), > 0. |
 | `phase_deg` | number | Phase of the source, in degrees. |
 
@@ -266,6 +279,12 @@ is imported, the same port is placed on the new mesh, or reported as having no f
   1 µm, so the cut goes exactly from one side of the conductor to the other, along mesh edges.
   Each edge is oriented by `direction`, which must cross the cut (not run along it). All the
   edges carry the same voltage; the port current is the total current through the cut.
+- Enhanced gap: every RWG function with a triangle, or part of one, in the cube of side
+  `gap_width` centred on `feed_point`, weighted by eq. (7) of Ding et al. (2013) integrated
+  exactly over the part inside the cube (`harmolab/utils/ports/enhanced_gap.py`). The port
+  current is the weighted sum of these currents (V = b v, i = bᵀ I). A cube narrower than the
+  conductor is accepted, with the warning above.
+- Two ports never share an edge (a run is refused otherwise).
 
 ### Study
 
@@ -332,14 +351,15 @@ Opening **never writes** `project.json`. The checks below are made in this order
 
 1. `project.json` is missing, is not UTF-8, or is not valid JSON, or its top level is not an object.
 2. `format_version` is missing or not an integer.
-3. `format_version` > 3: "created by a newer version of the application". The file
+3. `format_version` > 4: "created by a newer version of the application". The file
    is not modified, so the newer version can still open it.
 4. `format_version` < 1: invalid.
 5. A required key is missing, or a key is **unknown** (at the top level, in `mesh`, in a
    port or in `study`). Since every new field means a new format version, an unknown key
    means the file is damaged. Ignoring it would also lose it silently at the next save.
    A version 1 file is checked against the keys of version 1 (so `ports` in a version 1
-   file is refused), then converted.
+   file is refused), then converted; a file of version 2 or 3 with a port type of a later
+   version is refused.
 6. A value has the wrong type or breaks its rule (tables above), including `units` other
    than `"SI"` and two ports with the same name.
 7. `mesh.path` breaks the [path rules](#mesh-path) or the file does not exist.
@@ -460,11 +480,11 @@ line by line into the console. Stopping kills that process and records `stopped`
 | 1 | `name`, `created`, `modified`, `units`, `mesh` (milestone 2). |
 | 2 | Adds `ports` and `study` (milestone 3). A version 1 file is read as `"ports": []`, `"study": null`. |
 | 3 | Adds the port type `"delta_gap_cut"` (`p_start`, `p_end` instead of `point`). A version 2 file is read as it is (its ports are all `"delta_gap_edge"`; a `"delta_gap_cut"` in a version 2 file is refused). An application of version 2 refuses a version 3 file. |
+| 4 | Adds the port type `"enhanced_gap"` (`feed_point`, `axis`, `gap_width`, no `direction`). A version 3 file is read as it is (an `"enhanced_gap"` in a version 2 or 3 file is refused). An application of version 3 refuses a version 4 file. |
 
-## Not in version 3
+## Not in version 4
 
-- The enhanced gap of Ding et al. (`harmolab.utils.ports.EnhancedGap`), lumped loads, lossy
-  conductors: `type` values or fields of a later version.
+- Lumped loads, lossy conductors: `type` values or fields of a later version.
 - Several studies, frequency sweeps, scattering (plane wave), characteristic modes,
   far field and radiation patterns: later milestones, later versions.
 - Several meshes: `mesh` would become a list, which is a new format version.

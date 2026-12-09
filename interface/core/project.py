@@ -1,7 +1,7 @@
 """On-disk project model: create, open, import a mesh, define ports and the study, save.
 
 A "project" is a directory containing `project.json`, a `meshes/` folder and a
-`runs/` folder. The file follows the v2 schema documented in
+`runs/` folder. The file follows the schema documented in
 `interface/README.md`, which is the specification: every rule checked below is
 listed there, in the same order ("Opening a project"). This module is the
 single entry point for reading and writing that file. The runs (results) are
@@ -28,7 +28,7 @@ from interface.core.mesh_model import MeshImportError, SurfaceMesh, load_msh
 
 # Current on-disk format version. Any change of the fields or of their meaning
 # means +1 (README, "Versioning").
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 
 # Name of the metadata file inside each project directory.
 PROJECT_FILENAME = "project.json"
@@ -47,10 +47,17 @@ PROJECT_SUBDIRS = (MESH_DIR, RUNS_DIR)
 UNITS = "SI"
 
 # Port types: delta gap on one RWG edge (harmolab.utils.ports.DeltaGapEdge,
-# since version 2) and on every edge of a cut across the conductor
-# (harmolab.utils.ports.DeltaGapCut, since version 3).
+# since version 2), on every edge of a cut across the conductor
+# (harmolab.utils.ports.DeltaGapCut, since version 3), and the enhanced gap of
+# Ding et al. 2013 (harmolab.utils.ports.EnhancedGap, since version 4).
 PORT_TYPE_DELTA_GAP_EDGE = "delta_gap_edge"
 PORT_TYPE_DELTA_GAP_CUT = "delta_gap_cut"
+PORT_TYPE_ENHANCED_GAP = "enhanced_gap"
+# Port types of each older format version (a file of that version has no other).
+_PORT_TYPES_OF_VERSION = {2: (PORT_TYPE_DELTA_GAP_EDGE,),
+                          3: (PORT_TYPE_DELTA_GAP_EDGE, PORT_TYPE_DELTA_GAP_CUT)}
+# Excitation axes of an enhanced gap (the solver's: the positive x, y or z axis).
+GAP_AXES = ("x", "y", "z")
 # Only study type: radiation at one frequency (radiation_algorithm).
 STUDY_TYPE_RADIATION = "radiation"
 
@@ -64,6 +71,8 @@ _PORT_KEYS = {
     PORT_TYPE_DELTA_GAP_EDGE: ("name", "type", "point", "direction", "amplitude", "phase_deg"),
     PORT_TYPE_DELTA_GAP_CUT: ("name", "type", "p_start", "p_end", "direction", "amplitude",
                               "phase_deg"),
+    PORT_TYPE_ENHANCED_GAP: ("name", "type", "feed_point", "axis", "gap_width", "amplitude",
+                             "phase_deg"),
 }
 _STUDY_KEYS = ("type", "frequency", "reference_impedance")
 
@@ -151,8 +160,43 @@ class CutPortDef:
         return tuple(0.5 * (a + b) for a, b in zip(self.p_start, self.p_end))
 
 
+@dataclass(frozen=True)
+class GapPortDef:
+    """An enhanced gap port (Ding et al. 2013), and its voltage source.
+
+    Geometry as in harmolab.utils.ports.EnhancedGap: a uniform field v / W
+    along the positive `axis` in a cube of side W = `gap_width` centred on
+    `feed_point`; every RWG function with a triangle (or part of one) in the
+    cube is fed. The cube should be at least as wide as the conductor at the
+    feed, so that the whole cross-section is fed.
+    """
+
+    name: str
+    feed_point: tuple[float, float, float]  # m
+    axis: str                               # "x", "y" or "z": positive current along it
+    gap_width: float                        # m, > 0
+    amplitude: float = 1.0                  # V, peak, > 0
+    phase_deg: float = 0.0                  # degrees
+    type: str = PORT_TYPE_ENHANCED_GAP
+
+    @property
+    def voltage(self) -> complex:
+        """The source voltage as a complex number (V)."""
+        return _phasor(self.amplitude, self.phase_deg)
+
+    @property
+    def location(self) -> tuple[float, float, float]:
+        """The centre of the gap (m)."""
+        return self.feed_point
+
+    @property
+    def direction(self) -> tuple[float, float, float]:
+        """Unit vector of the axis: the direction of positive current."""
+        return tuple(1.0 if a == self.axis else 0.0 for a in GAP_AXES)
+
+
 # Any port of a project.
-AnyPort = PortDef | CutPortDef
+AnyPort = PortDef | CutPortDef | GapPortDef
 
 
 def _phasor(amplitude: float, phase_deg: float) -> complex:
@@ -583,7 +627,8 @@ def _positive(value: Any, where: str) -> float:
 
 
 def _parse_ports(raw: Any) -> list[AnyPort]:
-    """Check the `ports` list (README, "Ports") and convert it into PortDef / CutPortDef."""
+    """Check the `ports` list (README, "Ports") and convert it into PortDef /
+    CutPortDef / GapPortDef."""
     if not isinstance(raw, list):
         raise ProjectError(f"ports must be a list, got {raw!r}")
     ports, names = [], set()
@@ -607,14 +652,25 @@ def _parse_ports(raw: Any) -> list[AnyPort]:
         if name in names:
             raise ProjectError(f"Two ports are named {name!r}: port names must be unique")
         names.add(name)
-        direction = _vector3(item["direction"], f"{where}.direction")
-        if not any(direction):
-            raise ProjectError(f"{where}.direction must not be the zero vector")
+        if kind == PORT_TYPE_ENHANCED_GAP:
+            feed_point = _vector3(item["feed_point"], f"{where}.feed_point")
+            if item["axis"] not in GAP_AXES:
+                raise ProjectError(f"{where}.axis must be one of "
+                                   f"{', '.join(repr(a) for a in GAP_AXES)}, got {item['axis']!r}")
+            gap_width = _positive(item["gap_width"], f"{where}.gap_width")
+        else:
+            direction = _vector3(item["direction"], f"{where}.direction")
+            if not any(direction):
+                raise ProjectError(f"{where}.direction must not be the zero vector")
         amplitude = _positive(item["amplitude"], f"{where}.amplitude")
         if not _is_number(item["phase_deg"]):
             raise ProjectError(f"{where}.phase_deg must be a finite number, got {item['phase_deg']!r}")
         phase = float(item["phase_deg"])
-        if kind == PORT_TYPE_DELTA_GAP_EDGE:
+        if kind == PORT_TYPE_ENHANCED_GAP:
+            ports.append(GapPortDef(name=name, feed_point=feed_point, axis=item["axis"],
+                                    gap_width=gap_width, amplitude=amplitude, phase_deg=phase,
+                                    type=kind))
+        elif kind == PORT_TYPE_DELTA_GAP_EDGE:
             point = _vector3(item["point"], f"{where}.point")
             ports.append(PortDef(name=name, point=point, direction=direction, amplitude=amplitude,
                                  phase_deg=phase, type=kind))
@@ -656,14 +712,22 @@ def _migrate_2_to_3(raw: dict) -> dict:
     return {**raw, "format_version": 3}
 
 
-def _check_v2_ports(raw: Any) -> None:
-    """A file of format 2 has only ports of type "delta_gap_edge"."""
+def _migrate_3_to_4(raw: dict) -> dict:
+    """Format 3 -> 4: version 4 adds the port type "enhanced_gap"; the ports
+    of version 3 are unchanged."""
+    return {**raw, "format_version": 4}
+
+
+def _check_port_types(raw: Any, version: int) -> None:
+    """A file of an older format has only the port types of its version."""
     if not isinstance(raw, list):
         return  # refused, with its message, by _parse_ports
+    known = set(_PORT_KEYS)
     for i, item in enumerate(raw):
-        if isinstance(item, dict) and item.get("type") == PORT_TYPE_DELTA_GAP_CUT:
+        kind = item.get("type") if isinstance(item, dict) else None
+        if kind in known and kind not in _PORT_TYPES_OF_VERSION[version]:
             raise ProjectError(
-                f"ports[{i}].type {PORT_TYPE_DELTA_GAP_CUT!r} is not part of format version 2 "
+                f"ports[{i}].type {kind!r} is not part of format version {version} "
                 f"(the file may be damaged)")
 
 
@@ -714,8 +778,13 @@ def _parse_data(raw: Any) -> tuple[ProjectData, int | None]:
         version = 2
     if version == 2:
         _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=2)
-        _check_v2_ports(raw["ports"])
+        _check_port_types(raw["ports"], 2)
         raw = _migrate_2_to_3(raw)
+        version = 3
+    if version == 3:
+        _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=3)
+        _check_port_types(raw["ports"], 3)
+        raw = _migrate_3_to_4(raw)
     _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME)
     mesh_raw = raw["mesh"]
     if mesh_raw is not None and not isinstance(mesh_raw, dict):
@@ -882,6 +951,13 @@ def _data_to_dict(data: ProjectData) -> dict[str, Any]:
 def port_to_dict(port: AnyPort) -> dict[str, Any]:
     """A port as it is written in project.json (also used in the inputs of a run)."""
     entry: dict[str, Any] = {"name": port.name, "type": port.type}
+    if port.type == PORT_TYPE_ENHANCED_GAP:
+        entry["feed_point"] = [float(x) for x in port.feed_point]
+        entry["axis"] = port.axis
+        entry["gap_width"] = float(port.gap_width)
+        entry["amplitude"] = float(port.amplitude)
+        entry["phase_deg"] = float(port.phase_deg)
+        return entry
     if port.type == PORT_TYPE_DELTA_GAP_CUT:
         entry["p_start"] = [float(x) for x in port.p_start]
         entry["p_end"] = [float(x) for x in port.p_end]

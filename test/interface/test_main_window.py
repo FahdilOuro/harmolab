@@ -19,7 +19,7 @@ from matplotlib.text import Text  # noqa: E402
 from PySide6.QtCore import QEventLoop  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox  # noqa: E402
 
-from interface.core import CutPortDef, PortDef, StudyDef, load_msh  # noqa: E402
+from interface.core import CutPortDef, GapPortDef, PortDef, StudyDef, load_msh  # noqa: E402,E501
 from interface.core.simulation import (  # noqa: E402
     COMPLETED, STOPPED, PortPlacementError, SolverMesh, list_runs, load_run, locate_port,
 )
@@ -164,6 +164,69 @@ def test_cut_port_in_the_window(window):
     rows = dict(window._port_rows("feed"))
     assert rows["Type"] == "Delta gap on a cut across the conductor"
     assert rows["Feed edges"].startswith("1 on the cut")
+
+
+def test_port_dialog_enhanced_gap(app, locate):
+    previews = []
+    cut = default_cut((-0.01, -1.0, 0.0), (0.01, 1.0, 0.0))
+    dialog = PortDialog(None, locate=locate, preview=previews.append, length_unit="mm",
+                        default_cut=cut, default_direction=cut[2], default_gap_width=0.02)
+    assert not dialog.form.isRowVisible(dialog.axis_combo)
+    dialog.type_combo.setCurrentIndex(dialog.type_combo.findData("enhanced_gap"))
+    # Centre, axis and width; no current direction (the axis is the direction).
+    assert dialog.form.isRowVisible(dialog.point_row)
+    assert dialog.point_label.text() == "Gap centre x, y, z (mm)"
+    assert dialog.form.isRowVisible(dialog.axis_combo)
+    assert dialog.form.isRowVisible(dialog.gap_width_box)
+    assert not dialog.form.isRowVisible(dialog.direction_combo)
+    assert not dialog.form.isRowVisible(dialog.custom_direction)
+    assert dialog.axis_combo.currentText() == "+y"           # from the default direction
+    assert dialog.gap_width_box.value() == pytest.approx(20.0)   # mm
+    port = dialog.port()
+    assert port == GapPortDef("P1", (0.0, 0.0, 0.0), "y", 0.02)
+    assert ok_button(dialog).isEnabled()
+    assert "RWG function(s) fed in the gap" in dialog.placement_label.text()
+    assert previews[-1] is not None and previews[-1].gap_width == pytest.approx(0.02)
+    assert "⚠" not in dialog.placement_label.text()
+    # Narrower than the strip: accepted, with the warning.
+    dialog.gap_width_box.setValue(10.0)
+    assert ok_button(dialog).isEnabled()
+    assert "crosses the gap outside its cube" in dialog.placement_label.text()
+    # Away from the conductor: refused with the solver's reason.
+    dialog.point_boxes[0].setValue(500.0)
+    assert not ok_button(dialog).isEnabled()
+    assert "no RWG edge found within the gap" in dialog.placement_label.text()
+    # Back to a delta gap: the direction rows come back.
+    dialog.type_combo.setCurrentIndex(dialog.type_combo.findData("delta_gap_edge"))
+    assert dialog.form.isRowVisible(dialog.direction_combo)
+    assert not dialog.form.isRowVisible(dialog.axis_combo)
+    assert dialog.point_label.text() == "Point x, y, z (mm)"
+
+
+def test_port_dialog_edits_a_gap_port(app, locate):
+    port = GapPortDef("feed", (0.0, 0.0, 0.0), "y", 0.03, 2.0, 30.0)
+    dialog = PortDialog(None, locate=locate, port=port, taken_names=set())
+    assert dialog.port_type == "enhanced_gap"
+    assert dialog.port() == port
+
+
+def test_gap_port_in_the_window(window):
+    import numpy as np
+
+    from interface.gui.mesh_view import port_glyphs
+
+    window.project.add_port(GapPortDef("feed", (0.0, 0.0, 0.0), "y", 0.01))
+    window._after_model_change(select=("port", "feed"))
+    placed = window._placements["feed"]
+    assert placed.gap_overflow                           # 10 mm < the 20 mm strip
+    rows = dict(window._port_rows("feed"))
+    assert rows["Type"] == "Enhanced gap (Ding et al. 2013)"
+    assert rows["Gap width W"] == "10.0 mm"
+    assert int(rows["RWG functions fed"]) == placed.n_edges
+    assert rows["Warning"].startswith("The conductor crosses the gap outside its cube")
+    lines, arrow = port_glyphs(placed, 0.1)
+    assert lines.n_lines == 12                           # the outline of the cube
+    np.testing.assert_allclose(lines.bounds, [-0.005, 0.005, -0.005, 0.005, -0.005, 0.005])
 
 
 def test_study_dialog(app):

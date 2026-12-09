@@ -6,11 +6,13 @@ so that it can be used from a notebook or a test without opening a window.
 
 from interface.core.mesh_model import SurfaceMesh, MeshImportError, load_msh
 from interface.core.project import (
-    AnyPort, CutPortDef, MeshInfo, PortDef, Project, ProjectData, ProjectError, StudyDef,
+    AnyPort, CutPortDef, GapPortDef, MeshInfo, PortDef, Project, ProjectData, ProjectError,
+    StudyDef,
 )
 
 __all__ = [
     "SurfaceMesh", "MeshImportError", "load_msh",
-    "Project", "ProjectData", "MeshInfo", "PortDef", "CutPortDef", "AnyPort", "StudyDef",
+    "Project", "ProjectData", "MeshInfo", "PortDef", "CutPortDef", "GapPortDef", "AnyPort",
+    "StudyDef",
     "ProjectError",
 ]

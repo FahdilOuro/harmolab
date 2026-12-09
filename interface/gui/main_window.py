@@ -44,7 +44,7 @@ from pyvistaqt import QtInteractor
 
 import interface
 from interface.core import Project, ProjectError, SurfaceMesh
-from interface.core.project import PORT_TYPE_DELTA_GAP_CUT
+from interface.core.project import PORT_TYPE_DELTA_GAP_CUT, PORT_TYPE_ENHANCED_GAP
 from interface.core.simulation import (
     COMPLETED, PortPlacementError, SimulationError, SolverMesh, check_ports, latest_completed_run,
     load_run, locate_port, mark_stopped, prepare_run,
@@ -55,6 +55,7 @@ from interface.core.units import (
 from interface.gui import i18n
 from interface.gui.dialogs import (
     EXPORT_FORMATS, ExportImageDialog, PortDialog, StudyDialog, axis_label, default_cut,
+    placement_warnings,
 )
 from interface.gui.i18n import tr
 from interface.gui.mesh_view import (
@@ -587,10 +588,14 @@ class MainWindow(QMainWindow):
             n += 1
         self._editing_port = port.name if port else None
         cut = default_cut(lo, hi)   # across the middle of the narrowest extent
+        # Enhanced gap: as wide as that extent (the width of a strip), so that
+        # the cube takes the whole cross-section of the conductor.
+        width = float(np.linalg.norm(np.subtract(cut[1], cut[0]))) or 1e-3
         dialog = PortDialog(self, locate=self._locate, preview=self._set_preview, port=port,
                             taken_names=taken, length_unit=self.length_unit,
                             default_point=tuple(0.5 * (lo + hi)), default_cut=cut,
-                            default_direction=cut[2], default_name=f"P{n}")
+                            default_direction=cut[2], default_gap_width=width,
+                            default_name=f"P{n}")
         try:
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
         finally:
@@ -608,13 +613,19 @@ class MainWindow(QMainWindow):
             self._report_error(tr("Port not saved"), error)
             return False
         placed = dialog.placement
-        if new.type == PORT_TYPE_DELTA_GAP_CUT:
+        if new.type == PORT_TYPE_ENHANCED_GAP:
+            message = (tr("Added port '{name}' (enhanced gap, {count} RWG function(s) fed).")
+                       if port is None else
+                       tr("Changed port '{name}' (enhanced gap, {count} RWG function(s) fed)."))
+        elif new.type == PORT_TYPE_DELTA_GAP_CUT:
             message = (tr("Added port '{name}' ({count} feed edge(s) on the cut).") if port is None
                        else tr("Changed port '{name}' ({count} feed edge(s) on the cut)."))
         else:
             message = (tr("Added port '{name}' (feed edge #{edge}).") if port is None
                        else tr("Changed port '{name}' (feed edge #{edge})."))
         self.log(message.format(name=new.name, edge=placed.edge_index, count=placed.n_edges))
+        for line in placement_warnings(placed):
+            self.log(line, "warning")
         self._after_model_change(select=(PORT, new.name))
         return True
 
@@ -1110,8 +1121,13 @@ class MainWindow(QMainWindow):
             return []
         direction = axis_label(port.direction) or ", ".join(format_number(x) for x in port.direction)
         cut = port.type == PORT_TYPE_DELTA_GAP_CUT
+        gap = port.type == PORT_TYPE_ENHANCED_GAP
         rows = [(tr("Name"), port.name)]
-        if cut:
+        if gap:
+            rows += [(tr("Type"), tr("Enhanced gap (Ding et al. 2013)")),
+                     (tr("Gap centre"), self._point(port.feed_point)),
+                     (tr("Gap width W"), self._length(port.gap_width))]
+        elif cut:
             rows += [(tr("Type"), tr("Delta gap on a cut across the conductor")),
                      (tr("Cut start"), self._point(port.p_start)),
                      (tr("Cut end"), self._point(port.p_end))]
@@ -1124,8 +1140,10 @@ class MainWindow(QMainWindow):
         ]
         placed = self._placements.get(name)
         if isinstance(placed, str):
-            rows.append((tr("Feed edges") if cut else tr("Feed edge"),
-                         tr("none: {reason}").format(reason=placed)))
+            rows.append((tr("RWG functions fed") if gap else tr("Feed edges") if cut
+                         else tr("Feed edge"), tr("none: {reason}").format(reason=placed)))
+        elif placed is not None and gap:
+            rows.append((tr("RWG functions fed"), f"{placed.n_edges}"))
         elif placed is not None and cut:
             rows.append((tr("Feed edges"), tr("{count} on the cut, total length {length}").format(
                 count=placed.n_edges, length=self._length(placed.length))))
@@ -1134,6 +1152,9 @@ class MainWindow(QMainWindow):
             rows.append((tr("Feed edge"), tr("#{edge}, length {length}").format(
                 edge=placed.edge_index, length=self._length(placed.length))))
             rows.append((tr("Edge middle"), self._point(placed.midpoint)))
+        if placed is not None and not isinstance(placed, str):
+            rows += [(tr("Warning"), line.removeprefix("⚠ "))
+                     for line in placement_warnings(placed)]
         return rows
 
     def _study_rows(self):

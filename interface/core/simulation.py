@@ -1,8 +1,9 @@
 """Simulations of a project: place the ports on the mesh, run the solver, read the results.
 
-The physics is the solver's: ports are placed by harmolab.utils.ports.DeltaGapEdge
-or DeltaGapCut and a run is one call to harmolab's radiation_algorithm, the function the
-notebooks use. This module only prepares its inputs and stores its outputs.
+The physics is the solver's: ports are placed by harmolab.utils.ports.DeltaGapEdge,
+DeltaGapCut or EnhancedGap and a run is one call to harmolab's radiation_algorithm,
+the function the notebooks use. This module only prepares its inputs and stores
+its outputs.
 
 A run is a folder `runs/<id>/` of the project (format in interface/README.md, "Runs"):
 
@@ -34,6 +35,7 @@ import sys
 import tempfile
 import time
 import traceback
+import warnings
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -45,8 +47,8 @@ import numpy as np
 from interface.core.mesh_model import SurfaceMesh
 from interface.core.units import format_frequency
 from interface.core.project import (
-    PORT_TYPE_DELTA_GAP_CUT, PROJECT_FILENAME, RUNS_DIR, AnyPort, Project, port_to_dict,
-    study_to_dict,
+    PORT_TYPE_DELTA_GAP_CUT, PORT_TYPE_ENHANCED_GAP, PROJECT_FILENAME, RUNS_DIR, AnyPort,
+    Project, port_to_dict, study_to_dict,
 )
 
 # Version of the run.json format (independent of the project format).
@@ -85,13 +87,15 @@ class SolverMesh:
     """Points, triangles and RWG edges built by the solver from a SurfaceMesh.
 
     The same steps as radiation_algorithm (rwg1: edges, T-junction filter,
-    edge lengths), on the arrays already in memory. The interface and the
+    edge lengths; rwg2: the rho vectors, for the enhanced gap), on the arrays
+    already in memory. The interface and the
     solver read the .msh file the same way (Gmsh nodes, then the triangles of
     each surface in turn), so triangle k here is triangle k of the solver.
     """
 
     def __init__(self, mesh: SurfaceMesh):
         from harmolab.rwg.rwg1 import Points, Triangles, filter_complexes_jonctions
+        from harmolab.rwg.rwg2 import Vecteurs_Rho
 
         p = np.ascontiguousarray(mesh.points.T, dtype=float)                     # (3, N)
         t = np.vstack([mesh.triangles.T, mesh.surface_tags[np.newaxis, :]]).astype(int)  # (4, M)
@@ -102,6 +106,8 @@ class SolverMesh:
             self.edges = self.triangles.get_edges()
             filter_complexes_jonctions(self.points, self.triangles, self.edges)
             self.edges.compute_edges_length(self.points)
+            self.vecteurs_rho = Vecteurs_Rho()
+            self.vecteurs_rho.calculate_vecteurs_rho(self.points, self.triangles, self.edges)
 
     @property
     def n_unknowns(self) -> int:
@@ -111,12 +117,19 @@ class SolverMesh:
 
 @dataclass(frozen=True)
 class PortPlacement:
-    """Where the solver puts a port: one RWG edge, or every edge of a cut."""
+    """Where the solver puts a port: one RWG edge, every edge of a cut, or the
+    RWG functions with a triangle in the cube of an enhanced gap."""
 
     name: str
     edge_indices: tuple[int, ...]
     segments: np.ndarray    # (n, 2, 3) m: the two ends of each edge
     direction: np.ndarray   # (3,) unit vector: direction of positive current
+    centre: np.ndarray | None = None     # (3,) m: centre of the gap cube (enhanced gap)
+    gap_width: float | None = None       # m: side of the gap cube (enhanced gap)
+    # The conductor crosses the gap outside its cube (harmolab GapSourceWarning):
+    # part of its cross-section is not fed, and the input impedance is wrong.
+    gap_overflow: bool = False
+    warnings: tuple[str, ...] = ()       # any other warning of the solver
 
     @property
     def edge_index(self) -> int:
@@ -138,6 +151,9 @@ class PortPlacement:
 
     @property
     def midpoint(self) -> np.ndarray:
+        """The middle of the port: of its edge or cut, or the centre of the gap."""
+        if self.centre is not None:
+            return np.asarray(self.centre, dtype=float)
         return self.endpoints.mean(axis=0)
 
     @property
@@ -147,9 +163,12 @@ class PortPlacement:
 
 
 def port_spec(port: AnyPort):
-    """The solver's specification of `port` (harmolab.utils.ports.DeltaGapEdge
-    or DeltaGapCut)."""
-    from harmolab.utils.ports import DeltaGapCut, DeltaGapEdge
+    """The solver's specification of `port` (harmolab.utils.ports.DeltaGapEdge,
+    DeltaGapCut or EnhancedGap)."""
+    from harmolab.utils.ports import DeltaGapCut, DeltaGapEdge, EnhancedGap
+    if port.type == PORT_TYPE_ENHANCED_GAP:
+        return EnhancedGap(port.name, feed_point=port.feed_point, axis=port.axis,
+                           gap_width=port.gap_width)
     if port.type == PORT_TYPE_DELTA_GAP_CUT:
         return DeltaGapCut(port.name, p_start=port.p_start, p_end=port.p_end,
                            direction=port.direction, tol=CUT_TOLERANCE)
@@ -157,20 +176,36 @@ def port_spec(port: AnyPort):
 
 
 def locate_port(solver_mesh: SolverMesh, port: AnyPort) -> PortPlacement:
-    """The edges the solver will feed for `port`, or PortPlacementError."""
-    from harmolab.utils.ports import PortDefinitionError
+    """The edges the solver will feed for `port`, or PortPlacementError.
 
-    try:
-        placed = port_spec(port).resolve(solver_mesh.points, solver_mesh.triangles,
-                                         solver_mesh.edges)
-    except PortDefinitionError as error:
-        raise PortPlacementError(str(error)) from error
+    The solver's warnings about the port (GapSourceWarning: the conductor
+    crosses the gap outside its cube) are kept in the placement, so that the
+    window shows them; they are not printed.
+    """
+    from harmolab.utils.ports import GapSourceWarning, PortDefinitionError
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            placed = port_spec(port).resolve(solver_mesh.points, solver_mesh.triangles,
+                                             solver_mesh.edges, solver_mesh.vecteurs_rho)
+        except PortDefinitionError as error:
+            raise PortPlacementError(str(error)) from error
     indices = tuple(int(i) for i in placed.edge_indices)
     p = solver_mesh.points.points
     first, second = solver_mesh.edges.first_points, solver_mesh.edges.second_points
     segments = np.array([[p[:, first[i]], p[:, second[i]]] for i in indices])
+    overflow = any(issubclass(w.category, GapSourceWarning) for w in caught)
+    messages = tuple(dict.fromkeys(str(w.message) for w in caught
+                                   if not issubclass(w.category, GapSourceWarning)))
+    if port.type == PORT_TYPE_ENHANCED_GAP:
+        return PortPlacement(name=port.name, edge_indices=indices, segments=segments,
+                             direction=np.asarray(port.direction, dtype=float),
+                             centre=np.asarray(port.feed_point, dtype=float),
+                             gap_width=float(port.gap_width), gap_overflow=overflow,
+                             warnings=messages)
     return PortPlacement(name=port.name, edge_indices=indices, segments=segments,
-                         direction=np.asarray(placed.direction, dtype=float))
+                         direction=np.asarray(placed.direction, dtype=float), warnings=messages)
 
 
 def check_ports(solver_mesh: SolverMesh, ports: list[AnyPort]) -> list[PortPlacement]:

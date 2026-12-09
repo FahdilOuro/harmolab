@@ -16,7 +16,9 @@ import pytest
 
 pytest.importorskip("gmsh")
 
-from interface.core import CutPortDef, PortDef, Project, StudyDef, load_msh  # noqa: E402
+from interface.core import (  # noqa: E402
+    CutPortDef, GapPortDef, PortDef, Project, StudyDef, load_msh,
+)
 from interface.core.simulation import (  # noqa: E402
     COMPLETED, FAILED, STOPPED, PortPlacementError, SimulationError, SolverMesh, check_ports,
     latest_completed_run, list_runs, load_run, locate_port, mark_stopped, prepare_run,
@@ -314,3 +316,64 @@ def test_run_with_a_cut_port(project, direct_result):
     raw = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert raw["inputs"]["ports"][0]["type"] == "delta_gap_cut"
     assert run.matches(project)
+
+
+# ---------------------------------------------------------------- enhanced gap ports
+
+# A gap wider than the strip (20 mm): the cube takes its whole cross-section.
+CENTRE_GAP = GapPortDef("feed", feed_point=(0.0, 0.0, 0.0), axis="y", gap_width=0.03)
+
+
+def test_gap_takes_the_functions_with_a_triangle_in_the_cube(solver_mesh):
+    gap = locate_port(solver_mesh, CENTRE_GAP)
+    edge = locate_port(solver_mesh, FEED)
+    assert set(edge.edge_indices) <= set(gap.edge_indices)    # the centre edge is fed
+    assert gap.n_edges >= 2                                   # and its neighbours (partly)
+    assert gap.gap_width == 0.03 and not gap.gap_overflow and gap.warnings == ()
+    np.testing.assert_allclose(gap.midpoint, [0, 0, 0])
+    np.testing.assert_allclose(gap.direction, [0, 1, 0])
+
+
+def test_gap_narrower_than_the_conductor_is_flagged(solver_mesh):
+    """The solver's GapSourceWarning is kept in the placement, not printed."""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                       # nothing may escape
+        placement = locate_port(solver_mesh, GapPortDef("feed", (0.0, 0.0, 0.0), "y", 0.01))
+    assert placement.gap_overflow
+
+
+def test_gap_without_triangle_says_what_to_change(solver_mesh):
+    with pytest.raises(PortPlacementError, match="no RWG edge found within the gap"):
+        locate_port(solver_mesh, GapPortDef("feed", (0.5, 0.0, 0.0), "y", 0.03))
+
+
+def test_check_ports_refuses_a_gap_sharing_an_edge(solver_mesh):
+    with pytest.raises(PortPlacementError, match="'feed' and 'gap' are on the same mesh edge"):
+        check_ports(solver_mesh, [FEED, GapPortDef("gap", (0.0, 0.0, 0.0), "y", 0.03)])
+
+
+def test_run_with_a_gap_port_gives_what_a_notebook_gives(project, tmp_path):
+    """The same port given to radiation_algorithm as in a notebook: the same
+    input impedance, bit for bit; the inputs record the gap."""
+    from harmolab.src.radiation_algorithm.radiation_algorithm import radiation_algorithm
+    from harmolab.utils.file_path import setup_save_file_paths
+    from harmolab.utils.ports import EnhancedGap
+
+    project.replace_port("feed", CENTRE_GAP)
+    run_dir = prepare_run(project)
+    run = execute_run(run_dir)
+    assert run.status == COMPLETED
+    raw = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert raw["inputs"]["ports"][0]["type"] == "enhanced_gap"
+
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        path = setup_save_file_paths("strip")
+        shutil.copyfile(project.mesh_file, path.msh)
+        direct = radiation_algorithm(path, FREQUENCY, [EnhancedGap("feed", (0, 0, 0), "y", 0.03)],
+                                     [1.0], show=False)
+    finally:
+        os.chdir(cwd)
+    assert run.ports[0].impedance == direct.ports[0].impedance
