@@ -1,7 +1,7 @@
 """Simulations of a project: place the ports on the mesh, run the solver, read the results.
 
 The physics is the solver's: ports are placed by harmolab.utils.ports.DeltaGapEdge
-and a run is one call to harmolab's radiation_algorithm, the function the
+or DeltaGapCut and a run is one call to harmolab's radiation_algorithm, the function the
 notebooks use. This module only prepares its inputs and stores its outputs.
 
 A run is a folder `runs/<id>/` of the project (format in interface/README.md, "Runs"):
@@ -45,7 +45,8 @@ import numpy as np
 from interface.core.mesh_model import SurfaceMesh
 from interface.core.units import format_frequency
 from interface.core.project import (
-    PROJECT_FILENAME, RUNS_DIR, PortDef, Project, port_to_dict, study_to_dict,
+    PORT_TYPE_DELTA_GAP_CUT, PROJECT_FILENAME, RUNS_DIR, AnyPort, Project, port_to_dict,
+    study_to_dict,
 )
 
 # Version of the run.json format (independent of the project format).
@@ -57,6 +58,12 @@ FAR_FIELD_FILENAME = "far_field.npz"
 # Base name of the solver's intermediate files in the run folder (mesh.mat,
 # mesh_mesh1.mat, ...). radiation_algorithm also uses it as a plot title.
 SOLVER_FILES_NAME = "mesh"
+
+# Tolerance of a cut port (m): an RWG edge belongs to the cut when both its ends
+# are this close to the segment, and the edges found must cover the segment to
+# this accuracy. The dialog shows lengths to 0.1 um (4 decimals in mm), so a
+# cut typed from the coordinates it shows is found; mesh edges are far longer.
+CUT_TOLERANCE = 1e-6
 
 # Values of run.json "status".
 RUNNING, COMPLETED, FAILED, STOPPED = "running", "completed", "failed", "stopped"
@@ -104,12 +111,30 @@ class SolverMesh:
 
 @dataclass(frozen=True)
 class PortPlacement:
-    """Where the solver puts a port: one RWG edge."""
+    """Where the solver puts a port: one RWG edge, or every edge of a cut."""
 
     name: str
-    edge_index: int
-    endpoints: np.ndarray   # (2, 3) m
+    edge_indices: tuple[int, ...]
+    segments: np.ndarray    # (n, 2, 3) m: the two ends of each edge
     direction: np.ndarray   # (3,) unit vector: direction of positive current
+
+    @property
+    def edge_index(self) -> int:
+        """The first edge (the only one of a one-edge port)."""
+        return self.edge_indices[0]
+
+    @property
+    def n_edges(self) -> int:
+        return len(self.edge_indices)
+
+    @property
+    def endpoints(self) -> np.ndarray:
+        """(2, 3) m: the two ends of the port, the farthest apart of its edge ends
+        (the edge for a one-edge port, the ends of the cut for a cut)."""
+        ends = self.segments.reshape(-1, 3)
+        distances = np.linalg.norm(ends[:, None, :] - ends[None, :, :], axis=2)
+        i, j = np.unravel_index(int(np.argmax(distances)), distances.shape)
+        return np.array([ends[i], ends[j]])
 
     @property
     def midpoint(self) -> np.ndarray:
@@ -117,17 +142,22 @@ class PortPlacement:
 
     @property
     def length(self) -> float:
-        return float(np.linalg.norm(self.endpoints[1] - self.endpoints[0]))
+        """Total length of the edges (m): the width of the conductor for a cut."""
+        return float(np.linalg.norm(self.segments[:, 1] - self.segments[:, 0], axis=1).sum())
 
 
-def port_spec(port: PortDef):
-    """The solver's specification of `port` (harmolab.utils.ports.DeltaGapEdge)."""
-    from harmolab.utils.ports import DeltaGapEdge
+def port_spec(port: AnyPort):
+    """The solver's specification of `port` (harmolab.utils.ports.DeltaGapEdge
+    or DeltaGapCut)."""
+    from harmolab.utils.ports import DeltaGapCut, DeltaGapEdge
+    if port.type == PORT_TYPE_DELTA_GAP_CUT:
+        return DeltaGapCut(port.name, p_start=port.p_start, p_end=port.p_end,
+                           direction=port.direction, tol=CUT_TOLERANCE)
     return DeltaGapEdge(port.name, point=port.point, direction=port.direction)
 
 
-def locate_port(solver_mesh: SolverMesh, port: PortDef) -> PortPlacement:
-    """The edge the solver will feed for `port`, or PortPlacementError."""
+def locate_port(solver_mesh: SolverMesh, port: AnyPort) -> PortPlacement:
+    """The edges the solver will feed for `port`, or PortPlacementError."""
     from harmolab.utils.ports import PortDefinitionError
 
     try:
@@ -135,25 +165,26 @@ def locate_port(solver_mesh: SolverMesh, port: PortDef) -> PortPlacement:
                                          solver_mesh.edges)
     except PortDefinitionError as error:
         raise PortPlacementError(str(error)) from error
-    index = int(placed.edge_indices[0])
+    indices = tuple(int(i) for i in placed.edge_indices)
     p = solver_mesh.points.points
-    endpoints = np.array([p[:, solver_mesh.edges.first_points[index]],
-                          p[:, solver_mesh.edges.second_points[index]]])
-    return PortPlacement(name=port.name, edge_index=index, endpoints=endpoints,
+    first, second = solver_mesh.edges.first_points, solver_mesh.edges.second_points
+    segments = np.array([[p[:, first[i]], p[:, second[i]]] for i in indices])
+    return PortPlacement(name=port.name, edge_indices=indices, segments=segments,
                          direction=np.asarray(placed.direction, dtype=float))
 
 
-def check_ports(solver_mesh: SolverMesh, ports: list[PortDef]) -> list[PortPlacement]:
-    """Place every port, as the solver does before a run: each one finds an
-    edge, and no two ports share one. Raises PortPlacementError otherwise."""
+def check_ports(solver_mesh: SolverMesh, ports: list[AnyPort]) -> list[PortPlacement]:
+    """Place every port, as the solver does before a run: each one finds its
+    edges, and no two ports share one. Raises PortPlacementError otherwise."""
     placements = [locate_port(solver_mesh, port) for port in ports]
     taken: dict[int, str] = {}
     for placement in placements:
-        other = taken.setdefault(placement.edge_index, placement.name)
-        if other != placement.name:
-            raise PortPlacementError(
-                f"Ports '{other}' and '{placement.name}' are on the same mesh edge: "
-                f"move one of them.")
+        for index in placement.edge_indices:
+            other = taken.setdefault(index, placement.name)
+            if other != placement.name:
+                raise PortPlacementError(
+                    f"Ports '{other}' and '{placement.name}' are on the same mesh edge: "
+                    f"move one of them.")
     return placements
 
 

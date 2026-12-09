@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from interface.core import PortDef, StudyDef
+from interface.core import CutPortDef, PortDef, StudyDef
+from interface.core.project import PORT_TYPE_DELTA_GAP_CUT, PORT_TYPE_DELTA_GAP_EDGE
 from interface.core.units import format_length, format_number, from_metres, to_metres
 from interface.gui.i18n import tr
 
@@ -76,20 +77,52 @@ def axis_label(direction) -> str | None:
     return None
 
 
+# Port types offered in the dialog: type of project.json -> English label.
+PORT_TYPES = {
+    PORT_TYPE_DELTA_GAP_EDGE: "Delta gap on one RWG edge",
+    PORT_TYPE_DELTA_GAP_CUT: "Delta gap on a cut across the conductor",
+}
+
+
+def default_cut(lo, hi) -> tuple[tuple, tuple, tuple]:
+    """A first guess of a cut port for a mesh of bounding box [lo, hi] (m):
+    across the middle, along the narrowest non-flat extent (the width of a
+    strip), the current along the longest one. Returns (p_start, p_end,
+    direction)."""
+    lo, hi = np.asarray(lo, dtype=float), np.asarray(hi, dtype=float)
+    size = hi - lo
+    order = np.argsort(size)
+    flat = size <= 1e-9 * max(float(size.max()), 1e-300)
+    across = next((int(i) for i in order if not flat[i]), int(order[-1]))
+    along = int(order[-1]) if int(order[-1]) != across else int(order[-2])
+    centre = 0.5 * (lo + hi)
+    start, end = centre.copy(), centre.copy()
+    start[across], end[across] = lo[across], hi[across]
+    direction = np.zeros(3)
+    direction[along] = 1.0
+    return tuple(start), tuple(end), tuple(direction)
+
+
 class PortDialog(QDialog):
-    """Name, position and current direction of a delta-gap port, and its source.
+    """Type, name, position and current direction of a delta-gap port, and its source.
+
+    Two types: one RWG edge (a point; the solver takes the edge across the
+    direction nearest to it) or a cut across the conductor (its two ends; the
+    solver takes every edge lying on the segment).
 
     `locate(port)` places the port on the mesh with the solver's rule and
     returns an interface.core.simulation.PortPlacement, or raises with a
-    message; it is called at every change, and the dialog shows the edge
-    found. `preview(placement or None)` lets the window show that edge in the
+    message; it is called at every change, and the dialog shows the edges
+    found. `preview(placement or None)` lets the window show them in the
     3-D view. OK stays disabled while the port finds no edge or the name is
     empty or taken.
     """
 
     def __init__(self, parent, *, locate: Callable, preview: Callable | None = None,
-                 port: PortDef | None = None, taken_names=(), length_unit: str = "mm",
-                 default_point=(0.0, 0.0, 0.0), default_name: str = "P1"):
+                 port: PortDef | CutPortDef | None = None, taken_names=(),
+                 length_unit: str = "mm", default_point=(0.0, 0.0, 0.0),
+                 default_cut=None, default_direction=(1.0, 0.0, 0.0),
+                 default_name: str = "P1"):
         super().__init__(parent)
         self.setWindowTitle(tr("Edit port") if port else tr("Add port"))
         self._locate = locate
@@ -98,18 +131,30 @@ class PortDialog(QDialog):
         self._unit = length_unit
         self._placement = None
 
+        is_cut = port is not None and port.type == PORT_TYPE_DELTA_GAP_CUT
+        self.type_combo = QComboBox()
+        for kind, label in PORT_TYPES.items():
+            self.type_combo.addItem(tr(label), kind)
+        self.type_combo.setCurrentIndex(self.type_combo.findData(
+            port.type if port else PORT_TYPE_DELTA_GAP_EDGE))
+
         self.name_edit = QLineEdit(port.name if port else default_name)
-        point = port.point if port else default_point
-        self.point_boxes = [_spin(-_COORDINATE_LIMIT, _COORDINATE_LIMIT, 4,
-                                  from_metres(value, length_unit), length_unit)
-                            for value in point]
+        if default_cut is None:
+            centre = np.asarray(default_point, dtype=float)
+            default_cut = (tuple(centre), tuple(centre), default_direction)
+        point = (port.point if port is not None and not is_cut
+                 else port.location if port is not None else default_point)
+        start, end = (port.p_start, port.p_end) if is_cut else default_cut[:2]
+        self.point_boxes = self._coordinate_boxes(point)
+        self.start_boxes = self._coordinate_boxes(start)
+        self.end_boxes = self._coordinate_boxes(end)
 
         # Item data: the axis label, or "custom" for a free vector.
         self.direction_combo = QComboBox()
         for label in AXIS_DIRECTIONS:
             self.direction_combo.addItem(label, label)
         self.direction_combo.addItem(tr(CUSTOM_DIRECTION), "custom")
-        direction = port.direction if port else (1.0, 0.0, 0.0)
+        direction = port.direction if port else default_direction
         self.direction_boxes = [_spin(-1e6, 1e6, 4, value) for value in direction]
         self.direction_combo.setCurrentIndex(
             self.direction_combo.findData(axis_label(direction) or "custom"))
@@ -123,16 +168,21 @@ class PortDialog(QDialog):
         self.placement_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.placement_label.setMinimumWidth(420)
 
-        form = QFormLayout()
+        self.form = form = QFormLayout()
+        form.addRow(tr("Type"), self.type_combo)
         form.addRow(tr("Name"), self.name_edit)
-        form.addRow(tr("Point x, y, z ({unit})").format(unit=length_unit), _row(*self.point_boxes))
+        self.point_row = _row(*self.point_boxes)
+        self.start_row = _row(*self.start_boxes)
+        self.end_row = _row(*self.end_boxes)
+        form.addRow(tr("Point x, y, z ({unit})").format(unit=length_unit), self.point_row)
+        form.addRow(tr("Cut start x, y, z ({unit})").format(unit=length_unit), self.start_row)
+        form.addRow(tr("Cut end x, y, z ({unit})").format(unit=length_unit), self.end_row)
         form.addRow(tr("Current direction"), self.direction_combo)
         form.addRow("", self.custom_direction)
         form.addRow(tr("Voltage (peak)"), self.amplitude_box)
         form.addRow(tr("Phase"), self.phase_box)
-        hint = QLabel(tr("The solver feeds the mesh edge nearest to the point among the edges "
-                         "lying across the current direction (delta gap on one RWG edge)."))
-        hint.setWordWrap(True)
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
 
         self.buttons = _ok_cancel()
         self.buttons.accepted.connect(self.accept)
@@ -140,17 +190,27 @@ class PortDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)
-        layout.addWidget(hint)
+        layout.addWidget(self.hint)
         layout.addWidget(self.placement_label)
         layout.addWidget(self.buttons)
 
         self.name_edit.textChanged.connect(self._update)
+        self.type_combo.currentIndexChanged.connect(self._on_type_choice)
         self.direction_combo.currentIndexChanged.connect(self._on_direction_choice)
-        for box in (*self.point_boxes, *self.direction_boxes):
+        for box in (*self.point_boxes, *self.start_boxes, *self.end_boxes, *self.direction_boxes):
             box.valueChanged.connect(self._update)
+        self._on_type_choice()
         self._on_direction_choice()
 
+    def _coordinate_boxes(self, values) -> list[QDoubleSpinBox]:
+        return [_spin(-_COORDINATE_LIMIT, _COORDINATE_LIMIT, 4, from_metres(value, self._unit),
+                      self._unit) for value in values]
+
     # -- values ----------------------------------------------------------------
+
+    @property
+    def port_type(self) -> str:
+        return self.type_combo.currentData()
 
     def _direction(self) -> tuple[float, float, float]:
         choice = self.direction_combo.currentData()
@@ -158,22 +218,39 @@ class PortDialog(QDialog):
             return AXIS_DIRECTIONS[choice]
         return tuple(box.value() for box in self.direction_boxes)
 
-    def port(self) -> PortDef:
+    def _metres(self, boxes) -> tuple[float, float, float]:
+        return tuple(to_metres(box.value(), self._unit) for box in boxes)
+
+    def port(self) -> PortDef | CutPortDef:
         """The port as typed (lengths converted to metres)."""
-        return PortDef(
-            name=self.name_edit.text().strip(),
-            point=tuple(to_metres(box.value(), self._unit) for box in self.point_boxes),
-            direction=self._direction(),
-            amplitude=self.amplitude_box.value(),
-            phase_deg=self.phase_box.value(),
-        )
+        common = dict(name=self.name_edit.text().strip(), direction=self._direction(),
+                      amplitude=self.amplitude_box.value(), phase_deg=self.phase_box.value())
+        if self.port_type == PORT_TYPE_DELTA_GAP_CUT:
+            return CutPortDef(p_start=self._metres(self.start_boxes),
+                              p_end=self._metres(self.end_boxes), **common)
+        return PortDef(point=self._metres(self.point_boxes), **common)
 
     @property
     def placement(self):
-        """The edge found for the current values, or None."""
+        """The edges found for the current values, or None."""
         return self._placement
 
     # -- updates ---------------------------------------------------------------
+
+    def _on_type_choice(self, *_):
+        cut = self.port_type == PORT_TYPE_DELTA_GAP_CUT
+        self.form.setRowVisible(self.point_row, not cut)
+        self.form.setRowVisible(self.start_row, cut)
+        self.form.setRowVisible(self.end_row, cut)
+        self.hint.setText(
+            tr("The solver feeds every mesh edge lying on the segment from the start to the end "
+               "of the cut, all with the same voltage. The cut must follow mesh edges from one "
+               "side of the conductor to the other; the current crosses it along the direction.")
+            if cut else
+            tr("The solver feeds the mesh edge nearest to the point among the edges lying across "
+               "the current direction (delta gap on one RWG edge)."))
+        self._update()
+        self.adjustSize()
 
     def _on_direction_choice(self, *_):
         choice = self.direction_combo.currentData()
@@ -194,8 +271,11 @@ class PortDialog(QDialog):
         elif name in self._taken:
             problems.append(tr("Another port is already named '{name}'.").format(name=name))
         self._placement = None
+        cut = self.port_type == PORT_TYPE_DELTA_GAP_CUT
         if not any(self._direction()):
             problems.append(tr("The current direction must not be the zero vector."))
+        elif cut and self._metres(self.start_boxes) == self._metres(self.end_boxes):
+            problems.append(tr("The start and the end of the cut must be two different points."))
         else:
             try:
                 self._placement = self._locate(self.port())
@@ -204,9 +284,15 @@ class PortDialog(QDialog):
         if self._placement is not None:
             p = self._placement
             mid = ", ".join(format_number(from_metres(x, self._unit)) for x in p.midpoint)
-            found = tr("✓ Feed edge #{edge}: length {length}, middle ({middle}) {unit}.").format(
-                edge=p.edge_index, length=format_length(p.length, self._unit), middle=mid,
-                unit=self._unit)
+            if cut:
+                found = tr("✓ {count} feed edge(s) on the cut: total length {length}, "
+                           "middle ({middle}) {unit}.").format(
+                    count=p.n_edges, length=format_length(p.length, self._unit), middle=mid,
+                    unit=self._unit)
+            else:
+                found = tr("✓ Feed edge #{edge}: length {length}, middle ({middle}) {unit}."
+                           ).format(edge=p.edge_index, length=format_length(p.length, self._unit),
+                                    middle=mid, unit=self._unit)
             self.placement_label.setText("\n".join([found, *problems]))
         else:
             self.placement_label.setText("\n".join(f"✗ {text}" for text in problems))

@@ -16,7 +16,7 @@ import pytest
 
 pytest.importorskip("gmsh")
 
-from interface.core import PortDef, Project, StudyDef, load_msh  # noqa: E402
+from interface.core import CutPortDef, PortDef, Project, StudyDef, load_msh  # noqa: E402
 from interface.core.simulation import (  # noqa: E402
     COMPLETED, FAILED, STOPPED, PortPlacementError, SimulationError, SolverMesh, check_ports,
     latest_completed_run, list_runs, load_run, locate_port, mark_stopped, prepare_run,
@@ -249,3 +249,68 @@ def test_run_worker_process(project):
 def test_run_worker_arguments():
     from interface.core.run_worker import main
     assert main([]) == 2
+
+
+# ---------------------------------------------------------------- cut ports
+
+CENTRE_CUT = CutPortDef("feed", p_start=(-STRIP_WIDTH / 2, 0.0, 0.0),
+                        p_end=(STRIP_WIDTH / 2, 0.0, 0.0), direction=(0.0, 1.0, 0.0))
+
+
+def test_cut_across_a_one_element_strip_is_the_centre_edge(solver_mesh):
+    """The strip is one element wide: the cut across it at y = 0 is the edge
+    the one-edge port finds."""
+    cut = locate_port(solver_mesh, CENTRE_CUT)
+    edge = locate_port(solver_mesh, FEED)
+    assert cut.edge_indices == edge.edge_indices
+    assert cut.length == pytest.approx(STRIP_WIDTH)
+    np.testing.assert_allclose(cut.direction, edge.direction)
+
+
+def test_cut_across_a_wide_strip_takes_every_edge(wide_strip_msh):
+    from conftest import WIDE_STRIP_ACROSS, WIDE_STRIP_WIDTH
+
+    solver_mesh = SolverMesh(load_msh(wide_strip_msh))
+    w = WIDE_STRIP_WIDTH
+    placement = locate_port(solver_mesh, CutPortDef("c", (-w / 2, 0.0, 0.0), (w / 2, 0.0, 0.0),
+                                                    (0.0, 1.0, 0.0)))
+    assert placement.n_edges == WIDE_STRIP_ACROSS
+    assert placement.segments.shape == (WIDE_STRIP_ACROSS, 2, 3)
+    assert placement.length == pytest.approx(w)
+    np.testing.assert_allclose(placement.midpoint, [0, 0, 0], atol=1e-12)
+    np.testing.assert_allclose(sorted(placement.endpoints[:, 0]), [-w / 2, w / 2])
+    # Within the tolerance of the dialog's display (0.1 um), the same cut.
+    nudged = CutPortDef("c", (-w / 2 + 4e-8, 0.0, 0.0), (w / 2, 3e-8, 0.0), (0.0, 1.0, 0.0))
+    assert locate_port(solver_mesh, nudged).edge_indices == placement.edge_indices
+
+
+@pytest.mark.parametrize("port, match", [
+    (CutPortDef("c", (-STRIP_WIDTH / 2, 0.05, 0.0), (STRIP_WIDTH / 2, 0.05, 0.0), (0, 1, 0)),
+     "no RWG edge lies on the segment"),
+    (CutPortDef("c", (-STRIP_WIDTH, 0.0, 0.0), (STRIP_WIDTH, 0.0, 0.0), (0, 1, 0)),
+     "total length"),
+    (CutPortDef("c", (-STRIP_WIDTH / 2, 0.0, 0.0), (STRIP_WIDTH / 2, 0.0, 0.0), (1, 0, 0)),
+     "parallel to the cut"),
+])
+def test_cut_errors_say_what_to_change(solver_mesh, port, match):
+    with pytest.raises(PortPlacementError, match=match):
+        locate_port(solver_mesh, port)
+
+
+def test_check_ports_refuses_a_cut_sharing_an_edge(solver_mesh):
+    with pytest.raises(PortPlacementError, match="'feed' and 'cut' are on the same mesh edge"):
+        check_ports(solver_mesh, [FEED, CutPortDef("cut", CENTRE_CUT.p_start, CENTRE_CUT.p_end,
+                                                   CENTRE_CUT.direction)])
+
+
+def test_run_with_a_cut_port(project, direct_result):
+    """On the one-element strip the cut is the centre edge: the run gives the
+    one-edge result, bit for bit; the inputs record the cut."""
+    project.replace_port("feed", CENTRE_CUT)
+    run_dir = prepare_run(project)
+    run = execute_run(run_dir)
+    assert run.status == COMPLETED
+    assert run.ports[0].impedance == direct_result.ports[0].impedance
+    raw = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert raw["inputs"]["ports"][0]["type"] == "delta_gap_cut"
+    assert run.matches(project)

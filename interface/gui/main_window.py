@@ -24,6 +24,7 @@ import html
 import json
 import os
 import sys
+import traceback
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -43,6 +44,7 @@ from pyvistaqt import QtInteractor
 
 import interface
 from interface.core import Project, ProjectError, SurfaceMesh
+from interface.core.project import PORT_TYPE_DELTA_GAP_CUT
 from interface.core.simulation import (
     COMPLETED, PortPlacementError, SimulationError, SolverMesh, check_ports, latest_completed_run,
     load_run, locate_port, mark_stopped, prepare_run,
@@ -52,7 +54,7 @@ from interface.core.units import (
 )
 from interface.gui import i18n
 from interface.gui.dialogs import (
-    EXPORT_FORMATS, ExportImageDialog, PortDialog, StudyDialog, axis_label,
+    EXPORT_FORMATS, ExportImageDialog, PortDialog, StudyDialog, axis_label, default_cut,
 )
 from interface.gui.i18n import tr
 from interface.gui.mesh_view import (
@@ -162,6 +164,7 @@ class MainWindow(QMainWindow):
         self._solver_mesh: SolverMesh | None = None
         # Where each port is placed: name -> PortPlacement, or the error text.
         self._placements: dict = {}
+        self._showing_error = False
         self._preview = None            # placement shown while a port dialog is open
         self._editing_port = None       # name of the port that dialog edits (hidden meanwhile)
         self.run = None                 # interface.core.simulation.Run shown, or None
@@ -583,9 +586,11 @@ class MainWindow(QMainWindow):
         while f"P{n}" in taken:
             n += 1
         self._editing_port = port.name if port else None
+        cut = default_cut(lo, hi)   # across the middle of the narrowest extent
         dialog = PortDialog(self, locate=self._locate, preview=self._set_preview, port=port,
                             taken_names=taken, length_unit=self.length_unit,
-                            default_point=tuple(0.5 * (lo + hi)), default_name=f"P{n}")
+                            default_point=tuple(0.5 * (lo + hi)), default_cut=cut,
+                            default_direction=cut[2], default_name=f"P{n}")
         try:
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
         finally:
@@ -602,9 +607,14 @@ class MainWindow(QMainWindow):
         except ProjectError as error:
             self._report_error(tr("Port not saved"), error)
             return False
-        message = (tr("Added port '{name}' (feed edge #{edge}).") if port is None
-                   else tr("Changed port '{name}' (feed edge #{edge})."))
-        self.log(message.format(name=new.name, edge=dialog.placement.edge_index))
+        placed = dialog.placement
+        if new.type == PORT_TYPE_DELTA_GAP_CUT:
+            message = (tr("Added port '{name}' ({count} feed edge(s) on the cut).") if port is None
+                       else tr("Changed port '{name}' ({count} feed edge(s) on the cut)."))
+        else:
+            message = (tr("Added port '{name}' (feed edge #{edge}).") if port is None
+                       else tr("Changed port '{name}' (feed edge #{edge})."))
+        self.log(message.format(name=new.name, edge=placed.edge_index, count=placed.n_edges))
         self._after_model_change(select=(PORT, new.name))
         return True
 
@@ -658,6 +668,8 @@ class MainWindow(QMainWindow):
             frequency=format_frequency(study.frequency),
             z0=format_number(study.reference_impedance)))
         self._after_model_change(select=(STUDY, None))
+        if self.act_run.isEnabled():  # the settings are saved; the run is a separate step
+            self.log(tr("Simulation > Run (F5) starts the computation."))
         return True
 
     def _after_model_change(self, select=None):
@@ -1097,16 +1109,27 @@ class MainWindow(QMainWindow):
         except KeyError:
             return []
         direction = axis_label(port.direction) or ", ".join(format_number(x) for x in port.direction)
-        rows = [
-            (tr("Name"), port.name),
-            (tr("Type"), tr("Delta gap on one RWG edge")),
-            (tr("Point"), self._point(port.point)),
+        cut = port.type == PORT_TYPE_DELTA_GAP_CUT
+        rows = [(tr("Name"), port.name)]
+        if cut:
+            rows += [(tr("Type"), tr("Delta gap on a cut across the conductor")),
+                     (tr("Cut start"), self._point(port.p_start)),
+                     (tr("Cut end"), self._point(port.p_end))]
+        else:
+            rows += [(tr("Type"), tr("Delta gap on one RWG edge")),
+                     (tr("Point"), self._point(port.point))]
+        rows += [
             (tr("Current direction"), direction),
             (tr("Voltage"), f"{format_number(port.amplitude)} V ∠ {format_number(port.phase_deg)}°"),
         ]
         placed = self._placements.get(name)
         if isinstance(placed, str):
-            rows.append((tr("Feed edge"), tr("none: {reason}").format(reason=placed)))
+            rows.append((tr("Feed edges") if cut else tr("Feed edge"),
+                         tr("none: {reason}").format(reason=placed)))
+        elif placed is not None and cut:
+            rows.append((tr("Feed edges"), tr("{count} on the cut, total length {length}").format(
+                count=placed.n_edges, length=self._length(placed.length))))
+            rows.append((tr("Cut middle"), self._point(placed.midpoint)))
         elif placed is not None:
             rows.append((tr("Feed edge"), tr("#{edge}, length {length}").format(
                 edge=placed.edge_index, length=self._length(placed.length))))
@@ -1468,6 +1491,47 @@ class MainWindow(QMainWindow):
         self.log(tr("Theme: {name}.").format(name=tr(name)))
 
     # ----------------------------------------------------------------- console
+
+    def install_error_hook(self) -> None:
+        """Show unexpected errors in the window, not only in the terminal.
+
+        An exception raised in a slot (a menu action, a click) does not stop a
+        Qt application: Python prints it to stderr and the action just does
+        nothing, which looks like a silent failure when the window was started
+        without a visible terminal. The hook keeps that printout and adds the
+        error to the message pane and in a dialog with the traceback.
+        """
+        previous = sys.excepthook
+
+        def hook(exc_type, exc, tb):
+            previous(exc_type, exc, tb)
+            if issubclass(exc_type, KeyboardInterrupt):
+                return
+            try:
+                self.report_unexpected_error(exc_type, exc, tb)
+            except Exception:  # never fail inside the hook
+                pass
+
+        sys.excepthook = hook
+
+    def report_unexpected_error(self, exc_type, exc, tb) -> None:
+        summary = "".join(traceback.format_exception_only(exc_type, exc)).strip()
+        self.log(tr("Unexpected error: {error}").format(error=summary), "error")
+        for line in "".join(traceback.format_exception(exc_type, exc, tb)).splitlines():
+            if line.strip():
+                self.log(line, "solver")
+        if self._showing_error:  # an error raised while the dialog is open
+            return
+        self._showing_error = True
+        try:
+            box = QMessageBox(QMessageBox.Icon.Critical, tr("Unexpected error"),
+                              tr("Unexpected error: {error}").format(error=summary)
+                              + "\n\n" + tr("The action was not completed. The details are "
+                                            "in the message pane."), parent=self)
+            box.setDetailedText("".join(traceback.format_exception(exc_type, exc, tb)))
+            box.exec()
+        finally:
+            self._showing_error = False
 
     def log(self, message: str, level: str = "info"):
         """Write a message in the console.

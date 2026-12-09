@@ -63,17 +63,20 @@ def view_scale(mesh: SurfaceMesh) -> float:
 
 
 def port_glyphs(placement, scale: float) -> tuple[pv.PolyData, pv.PolyData]:
-    """The feed edge of a port (a line) and an arrow, of length `scale`, at the
-    middle of that edge along the direction of positive current.
+    """The feed edges of a port (one edge, or every edge of a cut) as lines,
+    and an arrow of length `scale` at the middle of the port, along the
+    direction of positive current.
 
     `placement` is an interface.core.simulation.PortPlacement.
     """
-    a, b = placement.endpoints
-    edge = pv.Line(a, b)
+    segments = np.asarray(placement.segments, dtype=float).reshape(-1, 2, 3)
+    n = len(segments)
+    cells = np.column_stack([np.full(n, 2), 2 * np.arange(n), 2 * np.arange(n) + 1]).ravel()
+    edges = pv.PolyData(segments.reshape(-1, 3), lines=cells)
     start = placement.midpoint - 0.5 * scale * placement.direction
     arrow = pv.Arrow(start=start, direction=placement.direction, scale=scale,
                      tip_length=0.3, tip_radius=0.08, shaft_radius=0.025)
-    return edge, arrow
+    return edges, arrow
 
 
 # --- Standard views ----------------------------------------------------------------

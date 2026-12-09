@@ -27,3 +27,36 @@ def strip_msh(tmp_path_factory):
     finally:
         gmsh.finalize()
     return path
+
+
+# A wider strip, meshed as a structured grid: 3 elements across its width (x),
+# 20 along its length (y), so that a line of mesh vertices crosses it every
+# 50 mm (y = 0 included) and a cut across it is made of 3 RWG edges.
+WIDE_STRIP_LENGTH, WIDE_STRIP_WIDTH = 1.0, 0.06
+WIDE_STRIP_ACROSS, WIDE_STRIP_ALONG = 3, 20
+
+
+@pytest.fixture(scope="session")
+def wide_strip_msh(tmp_path_factory):
+    """A Gmsh mesh of a 1 m x 60 mm strip, 3 x 20 structured cells."""
+    gmsh = pytest.importorskip("gmsh")
+    path = tmp_path_factory.mktemp("wide_strip") / "wide_strip.msh"
+    gmsh.initialize()
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.option.setNumber("General.NumThreads", 1)
+        gmsh.model.add("wide_strip")
+        surface = gmsh.model.occ.addRectangle(-WIDE_STRIP_WIDTH / 2, -WIDE_STRIP_LENGTH / 2, 0,
+                                              WIDE_STRIP_WIDTH, WIDE_STRIP_LENGTH)
+        gmsh.model.occ.synchronize()
+        for _, curve in gmsh.model.getBoundary([(2, surface)], oriented=False):
+            lo = gmsh.model.getBoundingBox(1, curve)
+            along_x = abs(lo[3] - lo[0]) > abs(lo[4] - lo[1])
+            gmsh.model.mesh.setTransfiniteCurve(
+                curve, (WIDE_STRIP_ACROSS if along_x else WIDE_STRIP_ALONG) + 1)
+        gmsh.model.mesh.setTransfiniteSurface(surface)
+        gmsh.model.mesh.generate(2)
+        gmsh.write(str(path))
+    finally:
+        gmsh.finalize()
+    return path

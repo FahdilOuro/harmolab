@@ -14,7 +14,8 @@ This folder holds the **front end** (user interface) of HarmoLab, run with
 
 The electromagnetic solver itself (MoM / RWG pipeline, characteristic modes, optimisation tools)
 lives in [`../harmolab/`](../harmolab/); the front end calls the solver and does not reimplement any of
-its physics. A port is placed by `harmolab.utils.ports.DeltaGapEdge` and a run is one call to
+its physics. A port is placed by `harmolab.utils.ports.DeltaGapEdge` (one edge) or `DeltaGapCut`
+(every edge of a cut across the conductor) and a run is one call to
 `harmolab.src.radiation_algorithm.radiation_algorithm`, the function the notebooks use: the
 result is the one a notebook gives on the same mesh (checked by
 `test/interface/test_simulation.py`).
@@ -51,10 +52,19 @@ after an installation). The main window then takes its place, maximized and alre
 # Using the interface (milestone 3)
 
 1. *File > New project…*, then *File > Import mesh…* (a `.msh` file in metres).
-2. *Simulation > Add port…*: a name, a point, the direction of the current at the port, and the
-   source voltage. The dialog shows at once the mesh edge the solver will feed (highlighted in
-   the 3-D view); OK stays disabled while no edge lies across the direction near the point.
-   The geometry must provide such an edge: for a strip, a line across it at the feed.
+2. *Simulation > Add port…*: the type, a name, where the port is, the direction of the current
+   at the port, and the source voltage. Two types:
+   - *Delta gap on one RWG edge*: a point; the solver feeds the edge across the direction
+     nearest to it.
+   - *Delta gap on a cut across the conductor*: the start and the end of the cut; the solver
+     feeds every edge lying on that segment, all with the same voltage. The cut must follow a
+     line of mesh edges from one side of the conductor to the other (to 1 µm). For a new port
+     the dialog proposes the cut across the middle of the mesh's narrowest extent (the width
+     of a strip), the current along its longest one.
+
+   The dialog shows at once the mesh edges the solver will feed (highlighted in the 3-D view);
+   OK stays disabled while the port finds no edge, with the solver's reason. The geometry must
+   provide such edges: for a strip, a line across it at the feed.
 3. *Simulation > Study settings…*: the frequency and Z0 (for S11). The dialog compares the
    longest mesh edge with λ (rule of thumb: shorter than λ/10).
 4. *Simulation > Run* (F5). The solver runs in another process: its messages appear in the
@@ -158,13 +168,13 @@ format does **not** prescribe them.
 
 ---
 
-## Schema — version 2
+## Schema — version 3
 
 A project with a mesh, one port and the study:
 
 ```json
 {
-  "format_version": 2,
+  "format_version": 3,
   "name": "Strip dipole",
   "created": "2026-12-01T14:32:11+01:00",
   "modified": "2026-12-01T15:07:42+01:00",
@@ -196,7 +206,7 @@ A project just created:
 
 ```json
 {
-  "format_version": 2,
+  "format_version": 3,
   "name": "New project",
   "created": "2026-12-01T14:32:11+01:00",
   "modified": "2026-12-01T14:32:11+01:00",
@@ -215,7 +225,7 @@ A *number* is a JSON integer or decimal number, finite (`NaN` and `Infinity` are
 
 | Field | Type | Rule |
 |-------|------|------|
-| `format_version` | integer | `2` for this schema (`1` is read and converted, see [Versioning](#versioning)). JSON `true`/`false` and `2.0` are not accepted. |
+| `format_version` | integer | `3` for this schema (`1` and `2` are read and converted, see [Versioning](#versioning)). JSON `true`/`false` and `3.0` are not accepted. |
 | `name` | string | Display name, not empty (after removing surrounding spaces). Free text, accents allowed. Independent of the directory name: renaming or moving the directory does not change it, and the two may differ. |
 | `created` | string | Date and time of creation, ISO 8601 **with UTC offset**, to the second (`2026-11-17T14:32:11+01:00`). Written once, never changed. |
 | `modified` | string | Same format. Set to the current time on **every save**. |
@@ -229,27 +239,39 @@ A *number* is a JSON integer or decimal number, finite (`NaN` and `Infinity` are
 
 ### Ports
 
-Each entry of `ports` is an object with exactly these keys:
+Each entry of `ports` is an object whose keys depend on its `type`, exactly these:
+
+| `type` | Port | Keys |
+|--------|------|------|
+| `"delta_gap_edge"` | delta gap on one RWG edge (`harmolab.utils.ports.DeltaGapEdge`) | `name`, `type`, `point`, `direction`, `amplitude`, `phase_deg` |
+| `"delta_gap_cut"` (since version 3) | delta gap on every RWG edge of a cut across the conductor (`harmolab.utils.ports.DeltaGapCut`) | `name`, `type`, `p_start`, `p_end`, `direction`, `amplitude`, `phase_deg` |
 
 | Field | Type | Rule |
 |-------|------|------|
 | `name` | string | Not empty, no space at the start or end, **unique** among the ports. |
-| `type` | string | Only `"delta_gap_edge"` in version 2: a delta-gap source on one RWG edge (`harmolab.utils.ports.DeltaGapEdge`). |
-| `point` | list of 3 numbers | Point near the feed, in metres. |
+| `type` | string | One of the types above. |
+| `point` | list of 3 numbers | One edge: point near the feed, in metres. |
+| `p_start`, `p_end` | lists of 3 numbers | Cut: its two ends, in metres, two different points. |
 | `direction` | list of 3 numbers | Direction of positive current through the port, not the zero vector; its length does not matter. |
 | `amplitude` | number | Source voltage, peak value in volts (the solver's convention: P = ½ Re(v i*)), > 0. |
 | `phase_deg` | number | Phase of the source, in degrees. |
 
-The edge is chosen by the solver, never stored: among the mesh edges lying across `direction`
-(|e · u| < 10⁻³ for the unit vectors e of the edge and u of the direction), the one whose middle is
-nearest to `point`. The port therefore follows the mesh: after a new mesh is imported, the same
-port is placed on the new mesh, or reported as having no feed edge.
+The edges are chosen by the solver, never stored, so a port follows the mesh: after a new mesh
+is imported, the same port is placed on the new mesh, or reported as having no feed edge.
+
+- One edge: among the mesh edges lying across `direction` (|e · u| < 10⁻³ for the unit vectors e
+  of the edge and u of the direction), the one whose middle is nearest to `point`.
+- Cut: every mesh edge whose two ends lie within 1 µm of the segment [`p_start`, `p_end`]
+  (`interface/core/simulation.py`, `CUT_TOLERANCE`); the edges found must cover the segment to
+  1 µm, so the cut goes exactly from one side of the conductor to the other, along mesh edges.
+  Each edge is oriented by `direction`, which must cross the cut (not run along it). All the
+  edges carry the same voltage; the port current is the total current through the cut.
 
 ### Study
 
 | Field | Type | Rule |
 |-------|------|------|
-| `type` | string | Only `"radiation"` in version 2: the transmitting problem at one frequency, every port driven by its source. |
+| `type` | string | Only `"radiation"`: the transmitting problem at one frequency, every port driven by its source. |
 | `frequency` | number | In hertz, > 0. |
 | `reference_impedance` | number | Z0 in ohms, > 0, for the reflection coefficient S11 = (Z_in − Z0)/(Z_in + Z0). |
 
@@ -310,7 +332,7 @@ Opening **never writes** `project.json`. The checks below are made in this order
 
 1. `project.json` is missing, is not UTF-8, or is not valid JSON, or its top level is not an object.
 2. `format_version` is missing or not an integer.
-3. `format_version` > 2: "created by a newer version of the application". The file
+3. `format_version` > 3: "created by a newer version of the application". The file
    is not modified, so the newer version can still open it.
 4. `format_version` < 1: invalid.
 5. A required key is missing, or a key is **unknown** (at the top level, in `mesh`, in a
@@ -437,11 +459,12 @@ line by line into the console. Stopping kills that process and records `stopped`
 |---------|--------|
 | 1 | `name`, `created`, `modified`, `units`, `mesh` (milestone 2). |
 | 2 | Adds `ports` and `study` (milestone 3). A version 1 file is read as `"ports": []`, `"study": null`. |
+| 3 | Adds the port type `"delta_gap_cut"` (`p_start`, `p_end` instead of `point`). A version 2 file is read as it is (its ports are all `"delta_gap_edge"`; a `"delta_gap_cut"` in a version 2 file is refused). An application of version 2 refuses a version 3 file. |
 
-## Not in version 2
+## Not in version 3
 
-- Port types other than the one-edge delta gap (cut of edges, enhanced gap of Ding et al.),
-  lumped loads, lossy conductors: `type` values or fields of a later version.
+- The enhanced gap of Ding et al. (`harmolab.utils.ports.EnhancedGap`), lumped loads, lossy
+  conductors: `type` values or fields of a later version.
 - Several studies, frequency sweeps, scattering (plane wave), characteristic modes,
   far field and radiation patterns: later milestones, later versions.
 - Several meshes: `mesh` would become a list, which is a new format version.

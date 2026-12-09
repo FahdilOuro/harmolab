@@ -68,6 +68,7 @@ def main() -> int:
 
     window = MainWindow(view3d_theme=view3d_theme, theme_name=theme_name,
                         console_font=console_font)
+    window.install_error_hook()  # errors in menu actions show in the window, not only here
     for problem in font_problems:
         window.log(f"{problem} (system font used instead)", "warning")
     startup.hand_over(window)  # the window appears maximized, the start-up screen closes

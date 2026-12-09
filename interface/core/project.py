@@ -28,7 +28,7 @@ from interface.core.mesh_model import MeshImportError, SurfaceMesh, load_msh
 
 # Current on-disk format version. Any change of the fields or of their meaning
 # means +1 (README, "Versioning").
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 
 # Name of the metadata file inside each project directory.
 PROJECT_FILENAME = "project.json"
@@ -46,9 +46,12 @@ PROJECT_SUBDIRS = (MESH_DIR, RUNS_DIR)
 # Only accepted value of `units`.
 UNITS = "SI"
 
-# Only port type of version 2: harmolab.utils.ports.DeltaGapEdge.
+# Port types: delta gap on one RWG edge (harmolab.utils.ports.DeltaGapEdge,
+# since version 2) and on every edge of a cut across the conductor
+# (harmolab.utils.ports.DeltaGapCut, since version 3).
 PORT_TYPE_DELTA_GAP_EDGE = "delta_gap_edge"
-# Only study type of version 2: radiation at one frequency (radiation_algorithm).
+PORT_TYPE_DELTA_GAP_CUT = "delta_gap_cut"
+# Only study type: radiation at one frequency (radiation_algorithm).
 STUDY_TYPE_RADIATION = "radiation"
 
 # Keys of project.json, of its `mesh` object, of each port and of the study,
@@ -56,7 +59,12 @@ STUDY_TYPE_RADIATION = "radiation"
 _TOP_KEYS_V1 = ("format_version", "name", "created", "modified", "units", "mesh")
 _TOP_KEYS = _TOP_KEYS_V1 + ("ports", "study")
 _MESH_KEYS = ("path", "size", "sha256")
-_PORT_KEYS = ("name", "type", "point", "direction", "amplitude", "phase_deg")
+# The keys of a port depend on its type.
+_PORT_KEYS = {
+    PORT_TYPE_DELTA_GAP_EDGE: ("name", "type", "point", "direction", "amplitude", "phase_deg"),
+    PORT_TYPE_DELTA_GAP_CUT: ("name", "type", "p_start", "p_end", "direction", "amplitude",
+                              "phase_deg"),
+}
 _STUDY_KEYS = ("type", "frequency", "reference_impedance")
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -106,8 +114,50 @@ class PortDef:
     @property
     def voltage(self) -> complex:
         """The source voltage as a complex number (V)."""
-        phase = math.radians(self.phase_deg)
-        return complex(self.amplitude * math.cos(phase), self.amplitude * math.sin(phase))
+        return _phasor(self.amplitude, self.phase_deg)
+
+    @property
+    def location(self) -> tuple[float, float, float]:
+        """Where the port is, for a default position or a label (m)."""
+        return self.point
+
+
+@dataclass(frozen=True)
+class CutPortDef:
+    """A delta-gap port on a cut across the conductor, and its voltage source.
+
+    Geometry as in harmolab.utils.ports.DeltaGapCut: the port is made of every
+    RWG edge lying on the segment [p_start, p_end], each fed with the same
+    voltage (the cut must follow mesh edges, from one side of the conductor to
+    the other). The current is positive along `direction`, across the cut.
+    """
+
+    name: str
+    p_start: tuple[float, float, float]    # m
+    p_end: tuple[float, float, float]      # m
+    direction: tuple[float, float, float]  # direction of positive current, any length
+    amplitude: float = 1.0                 # V, peak, > 0
+    phase_deg: float = 0.0                 # degrees
+    type: str = PORT_TYPE_DELTA_GAP_CUT
+
+    @property
+    def voltage(self) -> complex:
+        """The source voltage as a complex number (V)."""
+        return _phasor(self.amplitude, self.phase_deg)
+
+    @property
+    def location(self) -> tuple[float, float, float]:
+        """The middle of the cut (m)."""
+        return tuple(0.5 * (a + b) for a, b in zip(self.p_start, self.p_end))
+
+
+# Any port of a project.
+AnyPort = PortDef | CutPortDef
+
+
+def _phasor(amplitude: float, phase_deg: float) -> complex:
+    phase = math.radians(phase_deg)
+    return complex(amplitude * math.cos(phase), amplitude * math.sin(phase))
 
 
 @dataclass(frozen=True)
@@ -133,7 +183,7 @@ class ProjectData:
     modified: str  # ISO 8601 timestamp with UTC offset
     units: str     # always "SI"
     mesh: MeshInfo | None = None  # None until a mesh is imported
-    ports: list[PortDef] = dataclasses.field(default_factory=list)
+    ports: list[AnyPort] = dataclasses.field(default_factory=list)
     study: StudyDef | None = None  # None until the study is set up
 
 
@@ -220,7 +270,7 @@ class Project:
         return self._path / RUNS_DIR
 
     @property
-    def ports(self) -> list[PortDef]:
+    def ports(self) -> list[AnyPort]:
         """The ports, in the order of `project.json` (a copy of the list)."""
         return list(self._data.ports)
 
@@ -229,7 +279,7 @@ class Project:
         """The study, or None if it has not been set up."""
         return self._data.study
 
-    def port(self, name: str) -> PortDef:
+    def port(self, name: str) -> AnyPort:
         """The port called `name` (KeyError if there is none)."""
         for port in self._data.ports:
             if port.name == name:
@@ -392,11 +442,11 @@ class Project:
 
     # -- ports and study -----------------------------------------------------
 
-    def add_port(self, port: PortDef) -> None:
+    def add_port(self, port: AnyPort) -> None:
         """Append a port and save. Its name must not be taken."""
         self._edit(lambda data: data.ports.append(port))
 
-    def replace_port(self, name: str, port: PortDef) -> None:
+    def replace_port(self, name: str, port: AnyPort) -> None:
         """Replace the port called `name` (in place, same position) and save.
 
         `port` may have another name, as long as no other port has it.
@@ -532,8 +582,8 @@ def _positive(value: Any, where: str) -> float:
     return float(value)
 
 
-def _parse_ports(raw: Any) -> list[PortDef]:
-    """Check the `ports` list (README, "Ports") and convert it into PortDef."""
+def _parse_ports(raw: Any) -> list[AnyPort]:
+    """Check the `ports` list (README, "Ports") and convert it into PortDef / CutPortDef."""
     if not isinstance(raw, list):
         raise ProjectError(f"ports must be a list, got {raw!r}")
     ports, names = [], set()
@@ -541,7 +591,15 @@ def _parse_ports(raw: Any) -> list[PortDef]:
         where = f"ports[{i}]"
         if not isinstance(item, dict):
             raise ProjectError(f"{where} must be an object, got {item!r}")
-        _check_keys(item, _PORT_KEYS, where)
+        # The type says which keys the port has: checked first.
+        kind = item.get("type")
+        if kind not in _PORT_KEYS:
+            if "type" not in item:
+                raise ProjectError(f"{where}: missing required field(s): type")
+            raise ProjectError(
+                f"{where}.type must be one of {', '.join(repr(k) for k in _PORT_KEYS)} in "
+                f"format version {FORMAT_VERSION}, got {kind!r}")
+        _check_keys(item, _PORT_KEYS[kind], where)
         name = item["name"]
         if not isinstance(name, str) or not name.strip() or name != name.strip():
             raise ProjectError(
@@ -549,19 +607,24 @@ def _parse_ports(raw: Any) -> list[PortDef]:
         if name in names:
             raise ProjectError(f"Two ports are named {name!r}: port names must be unique")
         names.add(name)
-        if item["type"] != PORT_TYPE_DELTA_GAP_EDGE:
-            raise ProjectError(
-                f"{where}.type must be {PORT_TYPE_DELTA_GAP_EDGE!r} in format version "
-                f"{FORMAT_VERSION}, got {item['type']!r}")
-        point = _vector3(item["point"], f"{where}.point")
         direction = _vector3(item["direction"], f"{where}.direction")
         if not any(direction):
             raise ProjectError(f"{where}.direction must not be the zero vector")
         amplitude = _positive(item["amplitude"], f"{where}.amplitude")
         if not _is_number(item["phase_deg"]):
             raise ProjectError(f"{where}.phase_deg must be a finite number, got {item['phase_deg']!r}")
-        ports.append(PortDef(name=name, point=point, direction=direction, amplitude=amplitude,
-                             phase_deg=float(item["phase_deg"]), type=item["type"]))
+        phase = float(item["phase_deg"])
+        if kind == PORT_TYPE_DELTA_GAP_EDGE:
+            point = _vector3(item["point"], f"{where}.point")
+            ports.append(PortDef(name=name, point=point, direction=direction, amplitude=amplitude,
+                                 phase_deg=phase, type=kind))
+        else:
+            p_start = _vector3(item["p_start"], f"{where}.p_start")
+            p_end = _vector3(item["p_end"], f"{where}.p_end")
+            if p_start == p_end:
+                raise ProjectError(f"{where}: p_start and p_end must be two different points")
+            ports.append(CutPortDef(name=name, p_start=p_start, p_end=p_end, direction=direction,
+                                    amplitude=amplitude, phase_deg=phase, type=kind))
     return ports
 
 
@@ -585,6 +648,23 @@ def _parse_study(raw: Any) -> StudyDef | None:
 def _migrate_1_to_2(raw: dict) -> dict:
     """Format 1 -> 2: a project of format 1 has no ports and no study."""
     return {**raw, "format_version": 2, "ports": [], "study": None}
+
+
+def _migrate_2_to_3(raw: dict) -> dict:
+    """Format 2 -> 3: version 3 adds the port type "delta_gap_cut"; the ports
+    of version 2 (all "delta_gap_edge") are unchanged."""
+    return {**raw, "format_version": 3}
+
+
+def _check_v2_ports(raw: Any) -> None:
+    """A file of format 2 has only ports of type "delta_gap_edge"."""
+    if not isinstance(raw, list):
+        return  # refused, with its message, by _parse_ports
+    for i, item in enumerate(raw):
+        if isinstance(item, dict) and item.get("type") == PORT_TYPE_DELTA_GAP_CUT:
+            raise ProjectError(
+                f"ports[{i}].type {PORT_TYPE_DELTA_GAP_CUT!r} is not part of format version 2 "
+                f"(the file may be damaged)")
 
 
 def _check_timestamp(value: Any, key: str) -> None:
@@ -627,11 +707,15 @@ def _parse_data(raw: Any) -> tuple[ProjectData, int | None]:
     # 5. Exactly the expected keys, at the top level and in `mesh`. An older
     #    file is checked with the keys of its version, then converted: one
     #    migration per version step.
-    migrated_from = None
+    migrated_from = version if version < FORMAT_VERSION else None
     if version == 1:
         _check_keys(raw, _TOP_KEYS_V1, PROJECT_FILENAME, version=1)
         raw = _migrate_1_to_2(raw)
-        migrated_from = 1
+        version = 2
+    if version == 2:
+        _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=2)
+        _check_v2_ports(raw["ports"])
+        raw = _migrate_2_to_3(raw)
     _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME)
     mesh_raw = raw["mesh"]
     if mesh_raw is not None and not isinstance(mesh_raw, dict):
@@ -795,16 +879,18 @@ def _data_to_dict(data: ProjectData) -> dict[str, Any]:
     return payload
 
 
-def port_to_dict(port: PortDef) -> dict[str, Any]:
+def port_to_dict(port: AnyPort) -> dict[str, Any]:
     """A port as it is written in project.json (also used in the inputs of a run)."""
-    return {
-        "name": port.name,
-        "type": port.type,
-        "point": [float(x) for x in port.point],
-        "direction": [float(x) for x in port.direction],
-        "amplitude": float(port.amplitude),
-        "phase_deg": float(port.phase_deg),
-    }
+    entry: dict[str, Any] = {"name": port.name, "type": port.type}
+    if port.type == PORT_TYPE_DELTA_GAP_CUT:
+        entry["p_start"] = [float(x) for x in port.p_start]
+        entry["p_end"] = [float(x) for x in port.p_end]
+    else:
+        entry["point"] = [float(x) for x in port.point]
+    entry["direction"] = [float(x) for x in port.direction]
+    entry["amplitude"] = float(port.amplitude)
+    entry["phase_deg"] = float(port.phase_deg)
+    return entry
 
 
 def study_to_dict(study: StudyDef | None) -> dict[str, Any] | None:

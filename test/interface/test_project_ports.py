@@ -7,7 +7,9 @@ import math
 import pytest
 
 from interface.core import project as project_module
-from interface.core.project import FORMAT_VERSION, PortDef, Project, ProjectError, StudyDef
+from interface.core.project import (
+    FORMAT_VERSION, CutPortDef, PortDef, Project, ProjectError, StudyDef,
+)
 
 FEED = PortDef("feed", point=(0.0, 0.0, 0.0), direction=(0.0, 1.0, 0.0))
 
@@ -112,7 +114,7 @@ def test_ports_and_study_are_read(tmp_path):
     ([port_entry(name=" feed")], "surrounding spaces"),
     ([port_entry(name=3)], "name"),
     ([port_entry(), port_entry()], "Two ports are named 'feed'"),
-    ([port_entry(type="enhanced_gap")], "type must be 'delta_gap_edge'"),
+    ([port_entry(type="enhanced_gap")], "type must be one of 'delta_gap_edge', 'delta_gap_cut'"),
     ([port_entry(point=[0, 0])], r"point must be a list of 3"),
     ([port_entry(point=[0, True, 0])], r"point must be a list of 3"),
     ([port_entry(point=[0, "0", 0])], r"point must be a list of 3"),
@@ -223,3 +225,78 @@ def test_ports_property_is_a_copy(tmp_path):
 def test_port_voltage(amplitude, phase, expected):
     port = PortDef("p", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), amplitude, phase)
     assert port.voltage == pytest.approx(expected, abs=1e-15)
+
+
+# ---------------------------------------------------------------- cut ports (format 3)
+
+CUT = CutPortDef("cut", p_start=(-0.01, 0.0, 0.0), p_end=(0.01, 0.0, 0.0),
+                 direction=(0.0, 1.0, 0.0), amplitude=2.0, phase_deg=45.0)
+
+
+def cut_entry(**changes):
+    """A valid cut port of project.json; `key=...` removes a key."""
+    entry = {"name": "cut", "type": "delta_gap_cut", "p_start": [-0.01, 0.0, 0.0],
+             "p_end": [0.01, 0.0, 0.0], "direction": [0.0, 1.0, 0.0], "amplitude": 2.0,
+             "phase_deg": 45.0}
+    for key, value in changes.items():
+        if value is ...:
+            entry.pop(key)
+        else:
+            entry[key] = value
+    return entry
+
+
+def test_cut_port_is_read(tmp_path):
+    write(tmp_path, project_dict(ports=[port_entry(), cut_entry()]))
+    p = Project.open(tmp_path)
+    assert p.ports == [FEED, CUT]
+    assert p.port("cut").location == (0.0, 0.0, 0.0)
+    assert p.port("cut").voltage == pytest.approx(2.0 * complex(math.cos(math.pi / 4),
+                                                                math.sin(math.pi / 4)))
+
+
+def test_cut_port_is_written_with_its_keys_in_order(tmp_path):
+    p = Project.create(tmp_path / "p", "P")
+    p.add_port(CUT)
+    raw = json.loads((tmp_path / "p" / "project.json").read_text(encoding="utf-8"))
+    assert raw["format_version"] == 3
+    assert list(raw["ports"][0]) == ["name", "type", "p_start", "p_end", "direction",
+                                     "amplitude", "phase_deg"]
+    assert Project.open(tmp_path / "p").ports == [CUT]
+
+
+@pytest.mark.parametrize("entry, match", [
+    (cut_entry(p_end=...), r"ports\[0\]: missing.*p_end"),
+    (cut_entry(point=[0, 0, 0]), r"ports\[0\]: unknown field.*point"),
+    (port_entry(p_start=[0, 0, 0]), r"ports\[0\]: unknown field.*p_start"),
+    (cut_entry(type=...), r"ports\[0\]: missing.*type"),
+    (cut_entry(p_end=[-0.01, 0.0, 0.0]), "two different points"),
+    (cut_entry(p_start=[0, 0]), r"p_start must be a list of 3"),
+    (cut_entry(direction=[0, 0, 0]), "zero vector"),
+])
+def test_bad_cut_ports_are_refused(tmp_path, entry, match):
+    write(tmp_path, project_dict(ports=[entry]))
+    with pytest.raises(ProjectError, match=match):
+        Project.open(tmp_path)
+
+
+def test_a_refused_cut_port_is_not_saved(tmp_path):
+    p = Project.create(tmp_path / "p", "P")
+    with pytest.raises(ProjectError, match="two different points"):
+        p.add_port(CutPortDef("c", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    assert p.ports == [] and Project.open(tmp_path / "p").ports == []
+
+
+def test_format_2_opens_as_format_3_without_writing(tmp_path):
+    write(tmp_path, project_dict(version=2, ports=[port_entry()]))
+    before = (tmp_path / "project.json").read_bytes()
+    p = Project.open(tmp_path)
+    assert p.migrated_from == 2 and p.data.format_version == 3
+    assert p.ports == [FEED]
+    assert (tmp_path / "project.json").read_bytes() == before
+
+
+def test_format_2_with_a_cut_port_is_refused(tmp_path):
+    write(tmp_path, project_dict(version=2, ports=[cut_entry()]))
+    with pytest.raises(ProjectError, match="not part of format version 2"):
+        Project.open(tmp_path)

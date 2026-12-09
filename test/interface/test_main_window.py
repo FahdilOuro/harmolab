@@ -17,13 +17,15 @@ pytest.importorskip("gmsh")
 
 from matplotlib.text import Text  # noqa: E402
 from PySide6.QtCore import QEventLoop  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialogButtonBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox  # noqa: E402
 
-from interface.core import PortDef, StudyDef, load_msh  # noqa: E402
+from interface.core import CutPortDef, PortDef, StudyDef, load_msh  # noqa: E402
 from interface.core.simulation import (  # noqa: E402
     COMPLETED, STOPPED, PortPlacementError, SolverMesh, list_runs, load_run, locate_port,
 )
-from interface.gui.dialogs import CUSTOM_DIRECTION, PortDialog, StudyDialog  # noqa: E402
+from interface.gui.dialogs import (  # noqa: E402
+    CUSTOM_DIRECTION, PortDialog, StudyDialog, default_cut,
+)
 
 FEED = PortDef("feed", point=(0.0, 0.0, 0.0), direction=(0.0, 1.0, 0.0))
 
@@ -109,6 +111,59 @@ def test_port_dialog_edits_a_port(app, locate):
     dialog = PortDialog(None, locate=locate, port=port, taken_names=set())
     assert dialog.direction_combo.currentText() == "−y"
     assert dialog.port() == port
+
+
+def test_default_cut_crosses_the_narrowest_extent():
+    # The strip: 20 mm along x, 2 m along y, flat in z.
+    start, end, direction = default_cut((-0.01, -1.0, 0.0), (0.01, 1.0, 0.0))
+    assert start == (-0.01, 0.0, 0.0) and end == (0.01, 0.0, 0.0)
+    assert direction == (0.0, 1.0, 0.0)
+
+
+def test_port_dialog_cut(app, locate):
+    previews = []
+    cut = default_cut((-0.01, -1.0, 0.0), (0.01, 1.0, 0.0))
+    dialog = PortDialog(None, locate=locate, preview=previews.append, length_unit="mm",
+                        default_cut=cut, default_direction=cut[2])
+    assert dialog.direction_combo.currentText() == "+y"
+    assert dialog.form.isRowVisible(dialog.point_row)
+    assert not dialog.form.isRowVisible(dialog.start_row)
+    dialog.type_combo.setCurrentIndex(dialog.type_combo.findData("delta_gap_cut"))
+    assert not dialog.form.isRowVisible(dialog.point_row)
+    assert dialog.form.isRowVisible(dialog.start_row) and dialog.form.isRowVisible(dialog.end_row)
+    port = dialog.port()
+    assert isinstance(port, CutPortDef)
+    assert port.p_start == (-0.01, 0.0, 0.0) and port.p_end == (0.01, 0.0, 0.0)
+    assert ok_button(dialog).isEnabled()
+    assert "1 feed edge(s) on the cut" in dialog.placement_label.text()
+    assert previews[-1] is not None and previews[-1].n_edges == 1
+    # Off a line of mesh vertices: refused with the solver's reason.
+    for box in (dialog.start_boxes[1], dialog.end_boxes[1]):
+        box.setValue(50.0)   # mm
+    assert not ok_button(dialog).isEnabled()
+    assert "No feed edge" in dialog.placement_label.text()
+    # The same point twice.
+    for box, value in zip(dialog.end_boxes, (b.value() for b in dialog.start_boxes)):
+        box.setValue(value)
+    assert "two different points" in dialog.placement_label.text()
+
+
+def test_port_dialog_edits_a_cut_port(app, locate):
+    port = CutPortDef("feed", (-0.01, 0.0, 0.0), (0.01, 0.0, 0.0), (0.0, -1.0, 0.0), 2.0, 30.0)
+    dialog = PortDialog(None, locate=locate, port=port, taken_names=set())
+    assert dialog.port_type == "delta_gap_cut"
+    assert dialog.port() == port
+
+
+def test_cut_port_in_the_window(window):
+    port = CutPortDef("feed", (-0.01, 0.0, 0.0), (0.01, 0.0, 0.0), (0.0, 1.0, 0.0))
+    window.project.add_port(port)
+    window._after_model_change(select=("port", "feed"))
+    placed = window._placements["feed"]
+    assert placed.n_edges == 1
+    rows = dict(window._port_rows("feed"))
+    assert rows["Type"] == "Delta gap on a cut across the conductor"
+    assert rows["Feed edges"].startswith("1 on the cut")
 
 
 def test_study_dialog(app):
@@ -536,3 +591,39 @@ def test_main_lobe():
     assert peak == pytest.approx(1.0) and angle == pytest.approx(90.0)
     assert width == pytest.approx(90.0, abs=0.01)
     assert main_lobe(angles, np.ones_like(angles))[2] is None          # never at half power
+
+
+def test_study_settings_point_to_the_run(window, monkeypatch):
+    """Saving the study does not start the run: the message pane says how to."""
+    window.project.add_port(FEED)
+    window._after_model_change()
+    monkeypatch.setattr(StudyDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    assert window.study_dialog()
+    assert window.act_run.isEnabled()
+    assert not window.running
+    messages = [message for _, _, message in window._log_entries]
+    assert messages[-1] == "Simulation > Run (F5) starts the computation."
+
+
+def test_unexpected_error_shown_in_the_window(window, monkeypatch, capsys):
+    """An exception in a slot is logged and shown, not only printed to stderr."""
+    import sys
+    from PySide6.QtWidgets import QMessageBox
+
+    shown = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: shown.append(
+        (self.text(), self.detailedText())))
+    monkeypatch.setattr(sys, "excepthook", sys.__excepthook__)
+    window.install_error_hook()
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        sys.excepthook(*sys.exc_info())
+    assert "ValueError: boom" in capsys.readouterr().err      # the terminal still has it
+    errors = [message for _, level, message in window._log_entries if level == "error"]
+    assert errors[-1] == "Unexpected error: ValueError: boom"
+    assert len(shown) == 1
+    assert "ValueError: boom" in shown[0][0] and "Traceback" in shown[0][1]
+
+    sys.excepthook(KeyboardInterrupt, KeyboardInterrupt(), None)  # Ctrl+C: no dialog
+    assert len(shown) == 1

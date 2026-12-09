@@ -99,6 +99,10 @@ FRENCH = {
         "Dernier résultat : calcul {run} (périmé : le projet a changé depuis).",
     "Added port '{name}' (feed edge #{edge}).": "Port « {name} » ajouté (arête d'alimentation n° {edge}).",
     "Changed port '{name}' (feed edge #{edge}).": "Port « {name} » modifié (arête d'alimentation n° {edge}).",
+    "Added port '{name}' ({count} feed edge(s) on the cut).":
+        "Port « {name} » ajouté ({count} arête(s) d'alimentation sur la coupure).",
+    "Changed port '{name}' ({count} feed edge(s) on the cut).":
+        "Port « {name} » modifié ({count} arête(s) d'alimentation sur la coupure).",
     "Removed port '{name}'.": "Port « {name} » supprimé.",
     "Port '{name}' finds no feed edge on this mesh: {reason}":
         "Le port « {name} » ne trouve aucune arête d'alimentation sur ce maillage : {reason}",
@@ -170,6 +174,12 @@ FRENCH = {
     "Edge middle": "Milieu de l'arête",
     "none: {reason}": "aucune : {reason}",
     "#{edge}, length {length}": "n° {edge}, longueur {length}",
+    "Delta gap on a cut across the conductor": "Delta gap sur une coupure du conducteur",
+    "Cut start": "Début de la coupure",
+    "Cut end": "Fin de la coupure",
+    "Cut middle": "Milieu de la coupure",
+    "Feed edges": "Arêtes d'alimentation",
+    "{count} on the cut, total length {length}": "{count} sur la coupure, longueur totale {length}",
     "Study": "Étude",
     "not set up — Simulation > Study settings…":
         "non définie — Simulation > Paramètres de l'étude…",
@@ -251,6 +261,20 @@ FRENCH = {
     "Add port": "Ajouter un port",
     "Edit port": "Modifier le port",
     "Point x, y, z ({unit})": "Point x, y, z ({unit})",
+    "Cut start x, y, z ({unit})": "Début de la coupure x, y, z ({unit})",
+    "Cut end x, y, z ({unit})": "Fin de la coupure x, y, z ({unit})",
+    "The solver feeds every mesh edge lying on the segment from the start to the end of the cut, "
+    "all with the same voltage. The cut must follow mesh edges from one side of the conductor to "
+    "the other; the current crosses it along the direction.":
+        "Le solveur alimente toutes les arêtes du maillage situées sur le segment qui va du début "
+        "à la fin de la coupure, toutes avec la même tension. La coupure doit suivre des arêtes "
+        "du maillage d'un bord à l'autre du conducteur ; le courant la traverse dans le sens "
+        "indiqué.",
+    "The start and the end of the cut must be two different points.":
+        "Le début et la fin de la coupure doivent être deux points différents.",
+    "✓ {count} feed edge(s) on the cut: total length {length}, middle ({middle}) {unit}.":
+        "✓ {count} arête(s) d'alimentation sur la coupure : longueur totale {length}, "
+        "milieu ({middle}) {unit}.",
     "Voltage (peak)": "Tension (crête)",
     "Phase": "Phase",
     "Other…": "Autre…",
@@ -298,4 +322,10 @@ FRENCH = {
     "White (for a paper)": "Blanc (pour un article)",
     "As in the window": "Comme dans la fenêtre",
     "Transparent (PNG only)": "Transparent (PNG uniquement)",
+    "Simulation > Run (F5) starts the computation.":
+        "Simulation > Lancer (F5) démarre le calcul.",
+    "Unexpected error": "Erreur inattendue",
+    "Unexpected error: {error}": "Erreur inattendue : {error}",
+    "The action was not completed. The details are in the message pane.":
+        "L'action n'a pas abouti. Le détail est dans la fenêtre des messages.",
 }
