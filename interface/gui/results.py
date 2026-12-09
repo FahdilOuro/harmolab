@@ -724,7 +724,7 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor, antenna=None, fe
         ax.annotate("", xy=(tip_x, tip_y), xytext=(0, 0),
                     arrowprops={"arrowstyle": "-|>", "color": colour, "linewidth": 1.6 * factor,
                                 "mutation_scale": 10 * factor, "shrinkA": 0, "shrinkB": 0},
-                    zorder=5)
+                    annotation_clip=False, zorder=5)
         (lx,), (ly,) = screen(1.5 * axis)
         ax.text(lx, ly, name, color=colour, family=family, fontsize=10 * factor,
                 fontweight="bold", ha="center", va="center", zorder=6)
@@ -740,7 +740,7 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor, antenna=None, fe
     ax.annotate("", xy=(tip_x, tip_y), xytext=(0, 0),
                 arrowprops={"arrowstyle": "-|>", "color": text, "linewidth": 1.5 * factor,
                             "mutation_scale": 9 * factor, "shrinkA": 0, "shrinkB": 0},
-                zorder=5)
+                annotation_clip=False, zorder=5)
     (lx,), (ly,) = screen(1.32 * r)
     ax.text(lx, ly, "r", color=text, family=family, fontsize=10 * factor, fontstyle="italic",
             ha="center", va="center", zorder=6)
@@ -777,7 +777,11 @@ def _draw_angle_guide(ax, cut_colours, colours, family, factor, antenna=None, fe
                               "facecolor": colours["plot_background"], "edgecolor": "none",
                               "alpha": 0.85})
 
-    ax.set_aspect("equal", adjustable="datalim")
+    # "box": the axes shrink to keep these limits at equal aspect. With
+    # "datalim", a box wider than the sketch cut the y range below the tip of
+    # the z arrow, and an annotation whose point is outside the axes is not
+    # drawn: the z axis disappeared.
+    ax.set_aspect("equal", adjustable="box")
     ax.set_xlim(-1.3, 1.3)
     ax.set_ylim(-1.15, 1.5)
     ax.set_axis_off()
