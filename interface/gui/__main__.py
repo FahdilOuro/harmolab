@@ -9,14 +9,15 @@ import sys
 # is fixed here, before anything imports qtpy.
 os.environ.setdefault("QT_API", "pyside6")
 
-from PySide6.QtWidgets import QApplication, QSplashScreen  # noqa: E402
-from PySide6.QtCore import QSettings, Qt  # noqa: E402
-from PySide6.QtGui import QIcon, QPainter, QPixmap  # noqa: E402
-from PySide6.QtSvg import QSvgRenderer  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtGui import QIcon  # noqa: E402
 
+# Light modules only: the start-up screen must be up before Matplotlib, VTK
+# and the solver are loaded (main_window is imported in main(), behind it).
 from interface.gui import brand, i18n  # noqa: E402
 from interface.gui.fonts import apply_fonts  # noqa: E402
-from interface.gui.main_window import MainWindow  # noqa: E402
+from interface.gui.startup import StartupScreen  # noqa: E402
 from interface.gui.theme import THEMES, apply_theme  # noqa: E402
 
 
@@ -33,29 +34,6 @@ def _windows_taskbar_identity() -> None:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LEAT.HarmoLab")
     except (AttributeError, OSError):
         pass  # cosmetic only: never prevent the start
-
-
-# Size of the start-up screen, in logical pixels (the loading SVG is 360 x 360).
-SPLASH_SIZE = 360
-
-
-def splash_pixmap(theme_name: str, device_pixel_ratio: float = 1.0) -> QPixmap:
-    """The loading screen of the brand kit, rendered for the theme.
-
-    Rendered at the screen's pixel density, so that it stays sharp on a
-    high-DPI display. The SVG's dots are animated, but the window is built
-    while the event loop waits, so the screen is shown as a still image.
-    """
-    path = brand.LOADING_DARK if theme_name == "Dark" else brand.LOADING_LIGHT
-    side = round(SPLASH_SIZE * device_pixel_ratio)
-    pixmap = QPixmap(side, side)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    QSvgRenderer(str(path)).render(painter)
-    painter.end()
-    pixmap.setDevicePixelRatio(device_pixel_ratio)
-    return pixmap
 
 
 def main() -> int:
@@ -76,21 +54,23 @@ def main() -> int:
     language = QSettings().value(i18n.SETTINGS_KEY, i18n.DEFAULT_LANGUAGE, type=str)
     i18n.set_language(language if language in i18n.LANGUAGES else i18n.DEFAULT_LANGUAGE, app)
 
-    # Start-up screen while the window and its 3-D view (VTK) are built.
-    splash = QSplashScreen(splash_pixmap(theme_name, app.devicePixelRatio()))
-    splash.show()
-    app.processEvents()
-
     view3d_theme = apply_theme(app, theme_name)
-    # Bundled fonts, before any window exists (widgets take the app font).
+    # Bundled fonts, before any window exists (widgets take the app font; the
+    # logo of the start-up screen uses them too).
     console_font, font_problems = apply_fonts(app)
+
+    # Start-up screen, as in MATLAB: the window opens at once, maximized, with
+    # the logo, and the application loads behind it.
+    startup = StartupScreen(theme_name)
+    startup.show_now()
+
+    from interface.gui.main_window import MainWindow  # Matplotlib, VTK, solver: the slow part
 
     window = MainWindow(view3d_theme=view3d_theme, theme_name=theme_name,
                         console_font=console_font)
     for problem in font_problems:
         window.log(f"{problem} (system font used instead)", "warning")
-    window.show()
-    splash.finish(window)  # closes the start-up screen once the window is up
+    startup.hand_over(window)  # the window appears maximized, the start-up screen closes
 
     # Optional: a project folder on the command line is opened at start-up.
     if len(sys.argv) > 1:

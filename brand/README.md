@@ -8,7 +8,7 @@ these files (they must stay identical, `test/interface/test_brand.py` checks it)
 | `harmolab-website-light.svg`, `-dark.svg` | Full logo (mark + wordmark + tagline), 1000 × 300 | `documentation/source/_static/brand/` (landing page), README (via GitHub raw URLs) |
 | `harmolab-app-light.svg`, `-dark.svg` | Application icon, 256 × 256 | `documentation/source/_logos/` (header, favicon), `interface/gui/resources/logo/` (window icon) |
 | `harmolab-app-monochrome-light.svg`, `-dark.svg` | One-colour icon, for small or single-colour uses | `interface/gui/resources/logo/` |
-| `harmolab-loading-light.svg`, `-dark.svg` | Loading screen (SVG animation), 360 × 360 | `interface/gui/resources/logo/` (start-up screen) |
+| `harmolab-loading-light.svg`, `-dark.svg` | Loading screen (SVG animation), 360 × 360 | `interface/gui/resources/logo/` (start-up screen: the card in the middle of the maximized window, shown still) |
 
 The mark is a coiled snake, the body a gradient from deep navy to cyan, crossed by an orange
 arrow. The files are editable vectors; the text of the website and loading files uses the fonts

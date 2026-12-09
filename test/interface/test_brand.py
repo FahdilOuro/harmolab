@@ -45,13 +45,13 @@ def test_copies_are_the_reference_files(name, folders):
 
 
 @pytest.mark.parametrize("theme", ["Light", "Dark"])
-def test_splash_screen_renders(app, theme):
-    from interface.gui.__main__ import SPLASH_SIZE, splash_pixmap
+def test_start_up_card_renders(app, theme):
+    from interface.gui.startup import CARD_SIZE, card_pixmap
 
-    pixmap = splash_pixmap(theme, device_pixel_ratio=2.0)
+    pixmap = card_pixmap(theme, device_pixel_ratio=2.0)
     assert not pixmap.isNull()
-    assert pixmap.width() == 2 * SPLASH_SIZE
+    assert pixmap.width() == 2 * CARD_SIZE
     image = pixmap.toImage()
     # Near the top edge, inside the rounded corners: the background of the file.
-    top = image.pixelColor(SPLASH_SIZE, 12).name().upper()
+    top = image.pixelColor(CARD_SIZE, 12).name().upper()
     assert top == ("#FFFFFF" if theme == "Light" else brand.NIGHT)

@@ -37,8 +37,16 @@ interface/
     ├── i18n.py          languages: tr(), English (default) and French
     ├── translations_fr.py   the French texts
     ├── brand.py, theme.py, fonts.py   identity (brand kit v2, brand/), themes, fonts
-    └── __main__.py      start-up: language, theme, start-up screen
+    ├── startup.py       start-up screen: the logo on a blurred outline of the window
+    └── __main__.py      start-up: language, theme, fonts, start-up screen, main window
 ```
+
+The window opens at once, **maximized**, as MATLAB does: a blurred, dimmed outline of the
+interface with the HarmoLab logo in the middle (`brand/harmolab-loading-*.svg`), while Matplotlib,
+VTK, the solver and the main window are loaded behind it (about 2 s, more at the first start
+after an installation). The main window then takes its place, maximized and already drawn.
+`__main__.py` imports only light modules before the screen is up (checked by
+`test/interface/test_startup.py`).
 
 # Using the interface (milestone 3)
 
