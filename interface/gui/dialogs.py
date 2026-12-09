@@ -83,7 +83,7 @@ def axis_label(direction) -> str | None:
 PORT_TYPES = {
     PORT_TYPE_DELTA_GAP_EDGE: "Delta gap on one RWG edge",
     PORT_TYPE_DELTA_GAP_CUT: "Delta gap on a cut across the conductor",
-    PORT_TYPE_ENHANCED_GAP: "Enhanced gap (Ding et al. 2013)",
+    PORT_TYPE_ENHANCED_GAP: "Enhanced gap",
 }
 
 

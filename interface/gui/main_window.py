@@ -1124,7 +1124,7 @@ class MainWindow(QMainWindow):
         gap = port.type == PORT_TYPE_ENHANCED_GAP
         rows = [(tr("Name"), port.name)]
         if gap:
-            rows += [(tr("Type"), tr("Enhanced gap (Ding et al. 2013)")),
+            rows += [(tr("Type"), tr("Enhanced gap")),
                      (tr("Gap centre"), self._point(port.feed_point)),
                      (tr("Gap width W"), self._length(port.gap_width))]
         elif cut:

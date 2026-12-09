@@ -61,7 +61,7 @@ after an installation). The main window then takes its place, maximized and alre
      line of mesh edges from one side of the conductor to the other (to 1 µm). For a new port
      the dialog proposes the cut across the middle of the mesh's narrowest extent (the width
      of a strip), the current along its longest one.
-   - *Enhanced gap (Ding et al. 2013)*: the centre of the gap, its axis (+x, +y or +z, the
+   - *Enhanced gap* (Ding et al. 2013): the centre of the gap, its axis (+x, +y or +z, the
      direction of positive current) and its width W; the solver applies a uniform field V / W
      along the axis in the cube of side W centred on the point, and feeds every RWG function
      with a triangle in the cube (the parts of triangles cut by the cube exactly). The cube

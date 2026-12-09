@@ -220,7 +220,7 @@ def test_gap_port_in_the_window(window):
     placed = window._placements["feed"]
     assert placed.gap_overflow                           # 10 mm < the 20 mm strip
     rows = dict(window._port_rows("feed"))
-    assert rows["Type"] == "Enhanced gap (Ding et al. 2013)"
+    assert rows["Type"] == "Enhanced gap"
     assert rows["Gap width W"] == "10.0 mm"
     assert int(rows["RWG functions fed"]) == placed.n_edges
     assert rows["Warning"].startswith("The conductor crosses the gap outside its cube")

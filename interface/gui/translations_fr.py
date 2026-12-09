@@ -328,7 +328,7 @@ FRENCH = {
     "Unexpected error: {error}": "Erreur inattendue : {error}",
     "The action was not completed. The details are in the message pane.":
         "L'action n'a pas abouti. Le détail est dans la fenêtre des messages.",
-    "Enhanced gap (Ding et al. 2013)": "Enhanced gap (Ding et al. 2013)",
+    "Enhanced gap": "Enhanced gap",
     "Enhanced gap (Ding et al. 2013): a uniform field V / W along the axis in a cube of side W "
     "centred on the point; every RWG function with a triangle in the cube is fed, the parts of "
     "triangles exactly. Make W at least as wide as the conductor at the feed, so that its whole "
