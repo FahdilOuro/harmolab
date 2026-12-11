@@ -1,6 +1,6 @@
 """
 Exact integration of the enhanced gap source (eq. 7 of Ding et al., 2013) over
-triangles cut by the gap window, and the warning for a conductor wider than it.
+triangles cut by the planes of the gap, and a conductor wider than the gap.
 
 With the one-point (centroid) rule a triangle is fed wholly or not at all, so
 when the gap edges are not mesh lines the applied voltage jumps from one mesh
@@ -50,7 +50,8 @@ def gap_voltage(mesh, gap_width, exact=True, feed=(0.0, 0.0, 0.0)):
 
 
 def monte_carlo_voltage(mesh, gap_width, n_samples=400_000, seed=0):
-    """Independent estimate of eq. (7): sample each triangle uniformly, keep the points in the window."""
+    """Independent estimate of eq. (7): sample each triangle uniformly, keep the
+    points in the gap, the slab |x| <= gap_width / 2 (the strips are connected)."""
     rng = np.random.default_rng(seed)
     pts = mesh.points.points
     tri = mesh.triangles.triangles[:3].astype(int)
@@ -68,7 +69,7 @@ def monte_carlo_voltage(mesh, gap_width, n_samples=400_000, seed=0):
         flip = u + v > 1
         u[flip], v[flip] = 1 - u[flip], 1 - v[flip]
         r = a[:, None] + u * (b - a)[:, None] + v * (c - a)[:, None]
-        inside = np.all(np.abs(r) <= half, axis=0)
+        inside = np.abs(r[0]) <= half
         return area[t] * np.mean(inside * sign * (r[0] - free_vertex[0]))
 
     V = np.zeros(mesh.n_edges)
@@ -124,10 +125,19 @@ def test_voltage_varies_continuously_with_the_gap_width():
     assert max(jumps_point) > 0.2 * scale
 
 
-def test_warns_when_the_strip_is_wider_than_the_gap():
-    mesh = strip(np.linspace(-0.25, 0.25, 61), 0.040, n_width=4)
-    with pytest.warns(GapSourceWarning, match="crosses the gap outside the gap window"):
-        gap_voltage(mesh, 0.030)
+def test_a_strip_wider_than_the_gap_is_fed_across_its_width():
+    """40 mm strip, 30 mm gap: the whole cross-section is fed (the former cube
+    fed 30 mm of it and warned), as the Monte Carlo estimate of the slab."""
+    mesh = strip(np.linspace(-0.25, 0.25, 21), 0.040, n_width=4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GapSourceWarning)
+        V, _ = gap_voltage(mesh, 0.030)
+    np.testing.assert_allclose(V, monte_carlo_voltage(mesh, 0.030), rtol=0, atol=5e-3 * np.max(np.abs(V)))
+    # Every cell across the width carries the same excitation (the strip is uniform).
+    crossing = np.abs(mesh.triangles.triangles_center[0][mesh.triangles.triangles_plus]
+                      + mesh.triangles.triangles_center[0][mesh.triangles.triangles_minus]) < 1e-12
+    assert np.count_nonzero(V[crossing]) == 4
+    np.testing.assert_allclose(V[crossing], V[crossing][0] * np.ones(4), rtol=1e-12)
 
 
 def test_no_warning_when_the_gap_covers_the_strip():

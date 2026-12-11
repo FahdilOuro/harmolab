@@ -62,24 +62,16 @@ def view_scale(mesh: SurfaceMesh) -> float:
     return float(np.linalg.norm(hi - lo)) / 12 or 1.0
 
 
-def _cube_segments(centre, side: float) -> np.ndarray:
-    """(12, 2, 3): the edges of the axis-aligned cube of side `side` centred on `centre`."""
-    corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
-    pairs = [(i, j) for i in range(8) for j in range(i + 1, 8)
-             if np.count_nonzero(corners[i] != corners[j]) == 1]
-    corners = np.asarray(centre, dtype=float) + 0.5 * side * corners
-    return np.array([[corners[i], corners[j]] for i, j in pairs])
-
-
 def port_glyphs(placement, scale: float) -> tuple[pv.PolyData, pv.PolyData]:
     """The port as lines -- its feed edges (one edge, or every edge of a cut),
-    or for an enhanced gap the outline of its cube -- and an arrow of length
-    `scale` at the middle of the port, along the direction of positive current.
+    or for an enhanced gap the outline of the gap on the conductor -- and an
+    arrow of length `scale` at the middle of the port, along the direction of
+    positive current.
 
     `placement` is an interface.core.simulation.PortPlacement.
     """
-    if placement.gap_width is not None:
-        segments = _cube_segments(placement.centre, placement.gap_width)
+    if placement.outline is not None and len(placement.outline):
+        segments = np.asarray(placement.outline, dtype=float).reshape(-1, 2, 3)
     else:
         segments = np.asarray(placement.segments, dtype=float).reshape(-1, 2, 3)
     n = len(segments)

@@ -15,7 +15,6 @@ The checks are algebraic (they hold for any I), so a random, well-conditioned
 complex matrix stands in for Z: no impedance assembly needed.
 """
 
-import os
 import warnings
 
 import numpy as np
@@ -28,7 +27,7 @@ from harmolab.utils.ports import (
 )
 
 GAP = 0.007            # gap width: cuts the 5 mm cells, so partial triangles are exercised
-WIDTH = 0.004          # strip narrower than the gap: no GapSourceWarning
+WIDTH = 0.004          # strip narrower than the gap
 
 
 def strip(width=WIDTH, n_width=2):
@@ -154,16 +153,16 @@ def test_invalid_feed_point(m):
         enhanced_gap_port(m.points, m.triangles, m.edges, m.vecteurs_rho, (0.0, 0.0), "x", GAP, "p")
 
 
-def test_warning_names_the_port_and_points_at_the_caller():
-    wide = strip(width=0.02, n_width=4)                  # 20 mm strip, 7 mm gap
-    with pytest.warns(GapSourceWarning, match="Port 'feed'") as record:
-        gap_port(wide, 0.0, "feed")
-    # pytest.warns records every warning of the block: another one (a
-    # ResourceWarning of an earlier test, emitted when the garbage collector
-    # runs here) can come first. Only the GapSourceWarning is checked.
-    gap_warnings = [w for w in record if issubclass(w.category, GapSourceWarning)]
-    # normcase: the drive letter may differ in case (d: and D:) on Windows.
-    assert os.path.normcase(gap_warnings[0].filename) == os.path.normcase(__file__)
+def test_a_strip_wider_than_the_gap_is_fed_without_warning():
+    """20 mm strip, 7 mm gap: the gap takes the whole width (no GapSourceWarning)."""
+    wide = strip(width=0.02, n_width=4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GapSourceWarning)
+        port = gap_port(wide, 0.0, "feed")
+    centre = wide.triangles.triangles_center[1]
+    fed_y = np.concatenate([centre[wide.triangles.triangles_plus[port.edge_indices]],
+                            centre[wide.triangles.triangles_minus[port.edge_indices]]])
+    assert fed_y.min() < -0.005 and fed_y.max() > 0.005         # both outer cells are fed
 
 
 def test_no_warning_when_the_gap_spans_the_conductor(m):

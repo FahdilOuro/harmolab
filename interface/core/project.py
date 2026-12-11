@@ -28,7 +28,7 @@ from interface.core.mesh_model import MeshImportError, SurfaceMesh, load_msh
 
 # Current on-disk format version. Any change of the fields or of their meaning
 # means +1 (README, "Versioning").
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 
 # Name of the metadata file inside each project directory.
 PROJECT_FILENAME = "project.json"
@@ -49,15 +49,18 @@ UNITS = "SI"
 # Port types: delta gap on one RWG edge (harmolab.utils.ports.DeltaGapEdge,
 # since version 2), on every edge of a cut across the conductor
 # (harmolab.utils.ports.DeltaGapCut, since version 3), and the enhanced gap of
-# Ding et al. 2013 (harmolab.utils.ports.EnhancedGap, since version 4).
+# Ding et al. 2013 (harmolab.utils.ports.EnhancedGap, since version 4; along
+# any direction since version 5, along x, y or z in version 4).
 PORT_TYPE_DELTA_GAP_EDGE = "delta_gap_edge"
 PORT_TYPE_DELTA_GAP_CUT = "delta_gap_cut"
 PORT_TYPE_ENHANCED_GAP = "enhanced_gap"
 # Port types of each older format version (a file of that version has no other).
 _PORT_TYPES_OF_VERSION = {2: (PORT_TYPE_DELTA_GAP_EDGE,),
-                          3: (PORT_TYPE_DELTA_GAP_EDGE, PORT_TYPE_DELTA_GAP_CUT)}
-# Excitation axes of an enhanced gap (the solver's: the positive x, y or z axis).
-GAP_AXES = ("x", "y", "z")
+                          3: (PORT_TYPE_DELTA_GAP_EDGE, PORT_TYPE_DELTA_GAP_CUT),
+                          4: (PORT_TYPE_DELTA_GAP_EDGE, PORT_TYPE_DELTA_GAP_CUT,
+                              PORT_TYPE_ENHANCED_GAP)}
+# Version 4: the axis of an enhanced gap, "x", "y" or "z" (a direction since version 5).
+_V4_GAP_AXES = {"x": [1.0, 0.0, 0.0], "y": [0.0, 1.0, 0.0], "z": [0.0, 0.0, 1.0]}
 # Only study type: radiation at one frequency (radiation_algorithm).
 STUDY_TYPE_RADIATION = "radiation"
 
@@ -71,9 +74,10 @@ _PORT_KEYS = {
     PORT_TYPE_DELTA_GAP_EDGE: ("name", "type", "point", "direction", "amplitude", "phase_deg"),
     PORT_TYPE_DELTA_GAP_CUT: ("name", "type", "p_start", "p_end", "direction", "amplitude",
                               "phase_deg"),
-    PORT_TYPE_ENHANCED_GAP: ("name", "type", "feed_point", "axis", "gap_width", "amplitude",
-                             "phase_deg"),
+    PORT_TYPE_ENHANCED_GAP: ("name", "type", "feed_point", "direction", "gap_width",
+                             "amplitude", "phase_deg"),
 }
+_V4_GAP_KEYS = ("name", "type", "feed_point", "axis", "gap_width", "amplitude", "phase_deg")
 _STUDY_KEYS = ("type", "frequency", "reference_impedance")
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -165,16 +169,16 @@ class GapPortDef:
     """An enhanced gap port (Ding et al. 2013), and its voltage source.
 
     Geometry as in harmolab.utils.ports.EnhancedGap: a uniform field v / W
-    along the positive `axis` in a cube of side W = `gap_width` centred on
-    `feed_point`; every RWG function with a triangle (or part of one) in the
-    cube is fed. The cube should be at least as wide as the conductor at the
-    feed, so that the whole cross-section is fed.
+    along `direction` in the gap of width W = `gap_width` (its length along
+    the direction) across the whole conductor at `feed_point`, which must be
+    on the conductor; every RWG function with a triangle (or part of one) in
+    the gap is fed.
     """
 
     name: str
-    feed_point: tuple[float, float, float]  # m
-    axis: str                               # "x", "y" or "z": positive current along it
-    gap_width: float                        # m, > 0
+    feed_point: tuple[float, float, float]  # m, on the conductor
+    direction: tuple[float, float, float]   # direction of positive current, any length
+    gap_width: float                        # m, > 0: the length of the gap along the direction
     amplitude: float = 1.0                  # V, peak, > 0
     phase_deg: float = 0.0                  # degrees
     type: str = PORT_TYPE_ENHANCED_GAP
@@ -188,11 +192,6 @@ class GapPortDef:
     def location(self) -> tuple[float, float, float]:
         """The centre of the gap (m)."""
         return self.feed_point
-
-    @property
-    def direction(self) -> tuple[float, float, float]:
-        """Unit vector of the axis: the direction of positive current."""
-        return tuple(1.0 if a == self.axis else 0.0 for a in GAP_AXES)
 
 
 # Any port of a project.
@@ -652,22 +651,18 @@ def _parse_ports(raw: Any) -> list[AnyPort]:
         if name in names:
             raise ProjectError(f"Two ports are named {name!r}: port names must be unique")
         names.add(name)
+        direction = _vector3(item["direction"], f"{where}.direction")
+        if not any(direction):
+            raise ProjectError(f"{where}.direction must not be the zero vector")
         if kind == PORT_TYPE_ENHANCED_GAP:
             feed_point = _vector3(item["feed_point"], f"{where}.feed_point")
-            if item["axis"] not in GAP_AXES:
-                raise ProjectError(f"{where}.axis must be one of "
-                                   f"{', '.join(repr(a) for a in GAP_AXES)}, got {item['axis']!r}")
             gap_width = _positive(item["gap_width"], f"{where}.gap_width")
-        else:
-            direction = _vector3(item["direction"], f"{where}.direction")
-            if not any(direction):
-                raise ProjectError(f"{where}.direction must not be the zero vector")
         amplitude = _positive(item["amplitude"], f"{where}.amplitude")
         if not _is_number(item["phase_deg"]):
             raise ProjectError(f"{where}.phase_deg must be a finite number, got {item['phase_deg']!r}")
         phase = float(item["phase_deg"])
         if kind == PORT_TYPE_ENHANCED_GAP:
-            ports.append(GapPortDef(name=name, feed_point=feed_point, axis=item["axis"],
+            ports.append(GapPortDef(name=name, feed_point=feed_point, direction=direction,
                                     gap_width=gap_width, amplitude=amplitude, phase_deg=phase,
                                     type=kind))
         elif kind == PORT_TYPE_DELTA_GAP_EDGE:
@@ -716,6 +711,28 @@ def _migrate_3_to_4(raw: dict) -> dict:
     """Format 3 -> 4: version 4 adds the port type "enhanced_gap"; the ports
     of version 3 are unchanged."""
     return {**raw, "format_version": 4}
+
+
+def _migrate_4_to_5(raw: dict) -> dict:
+    """Format 4 -> 5: the axis of an enhanced gap ("x", "y", "z") becomes its
+    direction (a unit vector), as for the other ports; the gap is the same.
+    The other ports are unchanged."""
+    ports = raw["ports"]
+    if isinstance(ports, list):
+        converted = []
+        for i, item in enumerate(ports):
+            if isinstance(item, dict) and item.get("type") == PORT_TYPE_ENHANCED_GAP:
+                _check_keys(item, _V4_GAP_KEYS, f"ports[{i}]", version=4)
+                if not isinstance(item["axis"], str) or item["axis"] not in _V4_GAP_AXES:
+                    raise ProjectError(f"ports[{i}].axis must be one of 'x', 'y', 'z' in format "
+                                       f"version 4, got {item['axis']!r}")
+                item = {key: (list(_V4_GAP_AXES[item["axis"]]) if key == "axis" else value)
+                        for key, value in item.items()}
+                item["direction"] = item.pop("axis")
+                item = {key: item[key] for key in _PORT_KEYS[PORT_TYPE_ENHANCED_GAP]}
+            converted.append(item)
+        ports = converted
+    return {**raw, "format_version": 5, "ports": ports}
 
 
 def _check_port_types(raw: Any, version: int) -> None:
@@ -785,6 +802,11 @@ def _parse_data(raw: Any) -> tuple[ProjectData, int | None]:
         _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=3)
         _check_port_types(raw["ports"], 3)
         raw = _migrate_3_to_4(raw)
+        version = 4
+    if version == 4:
+        _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=4)
+        _check_port_types(raw["ports"], 4)
+        raw = _migrate_4_to_5(raw)
     _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME)
     mesh_raw = raw["mesh"]
     if mesh_raw is not None and not isinstance(mesh_raw, dict):
@@ -953,7 +975,7 @@ def port_to_dict(port: AnyPort) -> dict[str, Any]:
     entry: dict[str, Any] = {"name": port.name, "type": port.type}
     if port.type == PORT_TYPE_ENHANCED_GAP:
         entry["feed_point"] = [float(x) for x in port.feed_point]
-        entry["axis"] = port.axis
+        entry["direction"] = [float(x) for x in port.direction]
         entry["gap_width"] = float(port.gap_width)
         entry["amplitude"] = float(port.amplitude)
         entry["phase_deg"] = float(port.phase_deg)

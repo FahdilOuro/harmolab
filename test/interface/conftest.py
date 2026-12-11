@@ -37,6 +37,14 @@ WIDE_STRIP_ACROSS, WIDE_STRIP_ALONG = 3, 20
 
 
 @pytest.fixture(scope="session")
+def wide_strip_size():
+    """(width in m, cells across) of wide_strip_msh. A fixture, not an import:
+    `from conftest import ...` takes whichever conftest.py was loaded first
+    (test/optim has one too) when the whole test/ folder runs."""
+    return WIDE_STRIP_WIDTH, WIDE_STRIP_ACROSS
+
+
+@pytest.fixture(scope="session")
 def wide_strip_msh(tmp_path_factory):
     """A Gmsh mesh of a 1 m x 60 mm strip, 3 x 20 structured cells."""
     gmsh = pytest.importorskip("gmsh")

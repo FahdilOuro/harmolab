@@ -269,9 +269,8 @@ def test_cut_across_a_one_element_strip_is_the_centre_edge(solver_mesh):
     np.testing.assert_allclose(cut.direction, edge.direction)
 
 
-def test_cut_across_a_wide_strip_takes_every_edge(wide_strip_msh):
-    from conftest import WIDE_STRIP_ACROSS, WIDE_STRIP_WIDTH
-
+def test_cut_across_a_wide_strip_takes_every_edge(wide_strip_msh, wide_strip_size):
+    WIDE_STRIP_WIDTH, WIDE_STRIP_ACROSS = wide_strip_size
     solver_mesh = SolverMesh(load_msh(wide_strip_msh))
     w = WIDE_STRIP_WIDTH
     placement = locate_port(solver_mesh, CutPortDef("c", (-w / 2, 0.0, 0.0), (w / 2, 0.0, 0.0),
@@ -320,37 +319,62 @@ def test_run_with_a_cut_port(project, direct_result):
 
 # ---------------------------------------------------------------- enhanced gap ports
 
-# A gap wider than the strip (20 mm): the cube takes its whole cross-section.
-CENTRE_GAP = GapPortDef("feed", feed_point=(0.0, 0.0, 0.0), axis="y", gap_width=0.03)
+# A 30 mm gap on the 20 mm strip, along y (the current).
+Y = (0.0, 1.0, 0.0)
+CENTRE_GAP = GapPortDef("feed", feed_point=(0.0, 0.0, 0.0), direction=Y, gap_width=0.03)
 
 
-def test_gap_takes_the_functions_with_a_triangle_in_the_cube(solver_mesh):
+def test_gap_takes_the_functions_with_a_triangle_in_the_gap(solver_mesh):
     gap = locate_port(solver_mesh, CENTRE_GAP)
     edge = locate_port(solver_mesh, FEED)
     assert set(edge.edge_indices) <= set(gap.edge_indices)    # the centre edge is fed
     assert gap.n_edges >= 2                                   # and its neighbours (partly)
-    assert gap.gap_width == 0.03 and not gap.gap_overflow and gap.warnings == ()
+    assert gap.gap_width == 0.03 and gap.warnings == ()
     np.testing.assert_allclose(gap.midpoint, [0, 0, 0])
     np.testing.assert_allclose(gap.direction, [0, 1, 0])
 
 
-def test_gap_narrower_than_the_conductor_is_flagged(solver_mesh):
-    """The solver's GapSourceWarning is kept in the placement, not printed."""
+def test_gap_outline_is_the_band_of_the_strip_in_the_gap(solver_mesh):
+    """The outline drawn in the view: the two lines y = ±W/2 across the strip
+    and the sides of the strip between them, nothing outside the gap."""
+    gap = locate_port(solver_mesh, CENTRE_GAP)
+    ends = gap.outline.reshape(-1, 3)
+    assert np.all(np.abs(ends[:, 1]) <= 0.015 + 1e-12)
+    assert np.all(np.abs(ends[:, 0]) <= STRIP_WIDTH / 2 + 1e-12)
+    across = gap.outline[np.isclose(np.abs(gap.outline[:, :, 1]), 0.015).all(axis=1)]
+    lengths = np.linalg.norm(across[:, 1] - across[:, 0], axis=1)
+    assert lengths.sum() == pytest.approx(2 * STRIP_WIDTH)    # both ends of the gap, full width
+
+
+def test_a_narrow_gap_feeds_the_whole_width_of_a_wide_strip(wide_strip_msh, wide_strip_size):
+    """A 1 mm gap on the 60 mm strip: the RWG functions of the cut at y = 0
+    are fed (every cell across), without warning (the former cube fed one)."""
+    width, across = wide_strip_size
+    solver_mesh = SolverMesh(load_msh(wide_strip_msh))
+    cut = locate_port(solver_mesh, CutPortDef("c", (-width / 2, 0.0, 0.0), (width / 2, 0.0, 0.0),
+                                              Y))
     import warnings
     with warnings.catch_warnings():
         warnings.simplefilter("error")                       # nothing may escape
-        placement = locate_port(solver_mesh, GapPortDef("feed", (0.0, 0.0, 0.0), "y", 0.01))
-    assert placement.gap_overflow
+        gap = locate_port(solver_mesh, GapPortDef("g", (0.02, 0.0, 0.0), Y, 1e-3))
+    assert cut.n_edges == across
+    assert set(cut.edge_indices) <= set(gap.edge_indices)
+    assert gap.warnings == ()
 
 
-def test_gap_without_triangle_says_what_to_change(solver_mesh):
+def test_gap_off_the_conductor_says_what_to_change(solver_mesh):
+    with pytest.raises(PortPlacementError, match="from the conductor"):
+        locate_port(solver_mesh, GapPortDef("feed", (0.5, 0.0, 0.0), Y, 0.03))
+
+
+def test_gap_across_the_conductor_plane_says_what_to_change(solver_mesh):
     with pytest.raises(PortPlacementError, match="no RWG edge found within the gap"):
-        locate_port(solver_mesh, GapPortDef("feed", (0.5, 0.0, 0.0), "y", 0.03))
+        locate_port(solver_mesh, GapPortDef("feed", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 0.03))
 
 
 def test_check_ports_refuses_a_gap_sharing_an_edge(solver_mesh):
     with pytest.raises(PortPlacementError, match="'feed' and 'gap' are on the same mesh edge"):
-        check_ports(solver_mesh, [FEED, GapPortDef("gap", (0.0, 0.0, 0.0), "y", 0.03)])
+        check_ports(solver_mesh, [FEED, GapPortDef("gap", (0.0, 0.0, 0.0), Y, 0.03)])
 
 
 def test_run_with_a_gap_port_gives_what_a_notebook_gives(project, tmp_path):

@@ -8,6 +8,7 @@ port can only be placed on the RWG edges once the mesh exists. `.resolve(...)`
 does that, with every check of delta_gap / enhanced_gap.
 
     EnhancedGap("feed", feed_point=(0, 0, 0), axis="x", gap_width=1e-3)    Ding et al. 2013
+    EnhancedGap("feed", feed_point=(0, 0, 0), axis=(1, 1, 0), gap_width=1e-3)   any direction
     DeltaGapCut("feed", p_start=(0, -w/2, 0), p_end=(0, w/2, 0), direction=(1, 0, 0))
     DeltaGapEdge("feed", point=(0, 0, 0), direction=(1, 0, 0))             one RWG edge
 
@@ -24,7 +25,7 @@ import numpy as np
 
 from harmolab.utils.ports.core import PortDefinitionError, PortLike, incidence_matrix
 from harmolab.utils.ports.delta_gap import port_from_cut, port_from_edge
-from harmolab.utils.ports.enhanced_gap import _AXES, enhanced_gap_port
+from harmolab.utils.ports.enhanced_gap import axis_direction, enhanced_gap_port
 
 
 def _check_name(name):
@@ -57,8 +58,10 @@ def _positive(value, what, name):
 
 @dataclass(frozen=True)
 class EnhancedGap:
-    """Enhanced gap source (Ding et al. 2013): uniform field V/W in a cube of side
-    `gap_width` centred on `feed_point`, along `axis`. Resolves to EnhancedGapPort."""
+    """Enhanced gap source (Ding et al. 2013): uniform field V/W along `axis`
+    ('x', 'y', 'z' or a 3-vector) in a gap of width `gap_width` (its length
+    along the axis) across the whole conductor at `feed_point`, which must be
+    on the conductor. Resolves to EnhancedGapPort (enhanced_gap.py)."""
     name: str
     feed_point: tuple
     axis: str
@@ -67,15 +70,20 @@ class EnhancedGap:
     def __post_init__(self):
         _check_name(self.name)
         object.__setattr__(self, "feed_point", _vector3(self.feed_point, "feed_point", self.name))
-        if self.axis not in _AXES:
-            raise PortDefinitionError(
-                f"Port '{self.name}': axis must be 'x', 'y' or 'z', got {self.axis!r}.")
+        direction = axis_direction(self.axis, self.name)
+        if not isinstance(self.axis, str):   # a tuple: the spec stays hashable
+            object.__setattr__(self, "axis", tuple(float(x) for x in direction))
         object.__setattr__(self, "gap_width", _positive(self.gap_width, "gap_width", self.name))
 
     @property
     def location(self) -> np.ndarray:
         """Point shown as the feed in plots (m)."""
         return np.array(self.feed_point)
+
+    @property
+    def direction(self) -> np.ndarray:
+        """Unit vector of the axis: the direction of positive current."""
+        return axis_direction(self.axis, self.name)
 
     def resolve(self, points, triangles, edges, vecteurs_rho):
         return enhanced_gap_port(points, triangles, edges, vecteurs_rho, self.feed_point,

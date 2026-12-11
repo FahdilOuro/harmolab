@@ -588,9 +588,9 @@ class MainWindow(QMainWindow):
             n += 1
         self._editing_port = port.name if port else None
         cut = default_cut(lo, hi)   # across the middle of the narrowest extent
-        # Enhanced gap: as wide as that extent (the width of a strip), so that
-        # the cube takes the whole cross-section of the conductor.
-        width = float(np.linalg.norm(np.subtract(cut[1], cut[0]))) or 1e-3
+        # Enhanced gap: a real feed gap (1 mm), narrower than half the shortest
+        # mesh edge on fine meshes so that it stays a gap and not a band.
+        width = min(1e-3, 0.5 * self.mesh.edge_length_range()[0]) or 1e-3
         dialog = PortDialog(self, locate=self._locate, preview=self._set_preview, port=port,
                             taken_names=taken, length_unit=self.length_unit,
                             default_point=tuple(0.5 * (lo + hi)), default_cut=cut,

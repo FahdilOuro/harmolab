@@ -329,30 +329,25 @@ FRENCH = {
     "The action was not completed. The details are in the message pane.":
         "L'action n'a pas abouti. Le détail est dans la fenêtre des messages.",
     "Enhanced gap": "Enhanced gap",
-    "Enhanced gap (Ding et al. 2013): a uniform field V / W along the axis in a cube of side W "
-    "centred on the point; every RWG function with a triangle in the cube is fed, the parts of "
-    "triangles exactly. Make W at least as wide as the conductor at the feed, so that its whole "
-    "cross-section is fed. For a current along −x, −y or −z, add 180° to the phase.":
-        "Enhanced gap (Ding et al. 2013) : un champ uniforme V / W selon l'axe dans un cube de "
-        "côté W centré sur le point ; toute fonction RWG ayant un triangle dans le cube est "
-        "alimentée, les parties de triangles exactement. Prenez W au moins aussi large que le "
-        "conducteur à l'alimentation, pour alimenter toute sa section. Pour un courant selon "
-        "−x, −y ou −z, ajoutez 180° à la phase.",
-    "Gap axis (positive current)": "Axe du gap (courant positif)",
+    "Enhanced gap (Ding et al. 2013): a uniform field V / W along the current direction, in a "
+    "gap of width W (its length along the direction) across the whole conductor at the point, "
+    "which must be on the conductor. Another conductor crossing the gap is not fed. As W tends "
+    "to 0 the result tends to the delta gap on the cut through the point; a real feed gap is "
+    "about 1 mm.":
+        "Enhanced gap (Ding et al. 2013) : un champ uniforme V / W selon la direction du courant, "
+        "dans un gap de largeur W (sa longueur selon la direction) sur toute la section du "
+        "conducteur au point, qui doit être sur le conducteur. Un autre conducteur qui traverse "
+        "le gap n'est pas alimenté. Quand W tend vers 0, le résultat tend vers celui du delta gap "
+        "sur la coupe passant par le point ; un vrai gap d'alimentation fait environ 1 mm.",
+    "Gap width W (along the current)": "Largeur du gap W (selon le courant)",
     "Gap centre": "Centre du gap",
     "Gap centre x, y, z ({unit})": "Centre du gap x, y, z ({unit})",
     "Gap width W": "Largeur du gap W",
     "RWG functions fed": "Fonctions RWG alimentées",
     "Warning": "Avertissement",
-    "✓ {count} RWG function(s) fed in the gap: cube of side {width} centred on ({middle}) {unit}.":
-        "✓ {count} fonction(s) RWG alimentée(s) dans le gap : cube de côté {width} centré en "
+    "✓ {count} RWG function(s) fed in the gap of width {width} at ({middle}) {unit}.":
+        "✓ {count} fonction(s) RWG alimentée(s) dans le gap de largeur {width} en "
         "({middle}) {unit}.",
-    "⚠ The conductor crosses the gap outside its cube: part of its cross-section is not fed and "
-    "the input impedance is wrong. Make the gap width at least the width of the conductor at "
-    "the feed.":
-        "⚠ Le conducteur traverse le gap hors de son cube : une partie de sa section n'est pas "
-        "alimentée et l'impédance d'entrée est fausse. Prenez une largeur de gap au moins égale "
-        "à celle du conducteur à l'alimentation.",
     "Added port '{name}' (enhanced gap, {count} RWG function(s) fed).":
         "Port « {name} » ajouté (enhanced gap, {count} fonction(s) RWG alimentée(s)).",
     "Changed port '{name}' (enhanced gap, {count} RWG function(s) fed).":

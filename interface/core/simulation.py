@@ -118,18 +118,19 @@ class SolverMesh:
 @dataclass(frozen=True)
 class PortPlacement:
     """Where the solver puts a port: one RWG edge, every edge of a cut, or the
-    RWG functions with a triangle in the cube of an enhanced gap."""
+    RWG functions of an enhanced gap (its edges: those with a weight)."""
 
     name: str
     edge_indices: tuple[int, ...]
     segments: np.ndarray    # (n, 2, 3) m: the two ends of each edge
     direction: np.ndarray   # (3,) unit vector: direction of positive current
-    centre: np.ndarray | None = None     # (3,) m: centre of the gap cube (enhanced gap)
-    gap_width: float | None = None       # m: side of the gap cube (enhanced gap)
-    # The conductor crosses the gap outside its cube (harmolab GapSourceWarning):
-    # part of its cross-section is not fed, and the input impedance is wrong.
-    gap_overflow: bool = False
-    warnings: tuple[str, ...] = ()       # any other warning of the solver
+    centre: np.ndarray | None = None     # (3,) m: centre of the gap (enhanced gap)
+    gap_width: float | None = None       # m: length of the gap along the direction
+    # (n, 2, 3) m: the outline of the gap on the conductor (enhanced gap): the
+    # two lines where its planes cross the conductor and the conductor's edges
+    # between them.
+    outline: np.ndarray | None = None
+    warnings: tuple[str, ...] = ()       # the solver's warnings about the port
 
     @property
     def edge_index(self) -> int:
@@ -167,7 +168,7 @@ def port_spec(port: AnyPort):
     DeltaGapCut or EnhancedGap)."""
     from harmolab.utils.ports import DeltaGapCut, DeltaGapEdge, EnhancedGap
     if port.type == PORT_TYPE_ENHANCED_GAP:
-        return EnhancedGap(port.name, feed_point=port.feed_point, axis=port.axis,
+        return EnhancedGap(port.name, feed_point=port.feed_point, axis=port.direction,
                            gap_width=port.gap_width)
     if port.type == PORT_TYPE_DELTA_GAP_CUT:
         return DeltaGapCut(port.name, p_start=port.p_start, p_end=port.p_end,
@@ -178,11 +179,10 @@ def port_spec(port: AnyPort):
 def locate_port(solver_mesh: SolverMesh, port: AnyPort) -> PortPlacement:
     """The edges the solver will feed for `port`, or PortPlacementError.
 
-    The solver's warnings about the port (GapSourceWarning: the conductor
-    crosses the gap outside its cube) are kept in the placement, so that the
-    window shows them; they are not printed.
+    The solver's warnings about the port are kept in the placement, so that
+    the window shows them; they are not printed.
     """
-    from harmolab.utils.ports import GapSourceWarning, PortDefinitionError
+    from harmolab.utils.ports import PortDefinitionError
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -195,17 +195,37 @@ def locate_port(solver_mesh: SolverMesh, port: AnyPort) -> PortPlacement:
     p = solver_mesh.points.points
     first, second = solver_mesh.edges.first_points, solver_mesh.edges.second_points
     segments = np.array([[p[:, first[i]], p[:, second[i]]] for i in indices])
-    overflow = any(issubclass(w.category, GapSourceWarning) for w in caught)
-    messages = tuple(dict.fromkeys(str(w.message) for w in caught
-                                   if not issubclass(w.category, GapSourceWarning)))
+    messages = tuple(dict.fromkeys(str(w.message) for w in caught))
     if port.type == PORT_TYPE_ENHANCED_GAP:
         return PortPlacement(name=port.name, edge_indices=indices, segments=segments,
-                             direction=np.asarray(port.direction, dtype=float),
+                             direction=np.asarray(placed.direction, dtype=float),
                              centre=np.asarray(port.feed_point, dtype=float),
-                             gap_width=float(port.gap_width), gap_overflow=overflow,
-                             warnings=messages)
+                             gap_width=float(port.gap_width),
+                             outline=region_outline(placed.region), warnings=messages)
     return PortPlacement(name=port.name, edge_indices=indices, segments=segments,
                          direction=np.asarray(placed.direction, dtype=float), warnings=messages)
+
+
+def region_outline(polygons) -> np.ndarray:
+    """(n, 2, 3): the boundary of a union of polygons (the gap of an enhanced
+    gap port): the sides that belong to one polygon only. Two polygons that
+    share a side (two triangles of the conductor, clipped by the same plane)
+    give it with the same coordinates, to rounding."""
+    polygons = [np.asarray(polygon, dtype=float) for polygon in polygons]
+    if not polygons:
+        return np.zeros((0, 2, 3))
+    # One scale for all: a shared side must give the same key from both polygons.
+    scale = max(max(float(np.abs(polygon).max()) for polygon in polygons), 1e-30)
+    count: dict = {}
+    for polygon in polygons:
+        for a, b in zip(polygon, np.roll(polygon, -1, axis=0)):
+            ka, kb = tuple(np.round(a / scale, 9)), tuple(np.round(b / scale, 9))
+            if ka == kb:
+                continue
+            key = (ka, kb) if ka < kb else (kb, ka)
+            count.setdefault(key, [0, a, b])[0] += 1
+    sides = [(a, b) for n, a, b in count.values() if n == 1]
+    return np.array(sides, dtype=float).reshape(-1, 2, 3)
 
 
 def check_ports(solver_mesh: SolverMesh, ports: list[AnyPort]) -> list[PortPlacement]:

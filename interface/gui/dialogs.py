@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from interface.core import CutPortDef, GapPortDef, PortDef, StudyDef
 from interface.core.project import (
-    GAP_AXES, PORT_TYPE_DELTA_GAP_CUT, PORT_TYPE_DELTA_GAP_EDGE, PORT_TYPE_ENHANCED_GAP,
+    PORT_TYPE_DELTA_GAP_CUT, PORT_TYPE_DELTA_GAP_EDGE, PORT_TYPE_ENHANCED_GAP,
 )
 from interface.core.units import format_length, format_number, from_metres, to_metres
 from interface.gui.i18n import tr
@@ -111,8 +111,9 @@ class PortDialog(QDialog):
 
     Three types: one RWG edge (a point; the solver takes the edge across the
     direction nearest to it), a cut across the conductor (its two ends; the
-    solver takes every edge lying on the segment), or an enhanced gap (its
-    centre, axis and width W: a uniform field v / W in a cube of side W).
+    solver takes every edge lying on the segment), or an enhanced gap (a
+    point on the conductor and the width W of the gap: a uniform field v / W
+    along the direction, across the whole conductor).
 
     `locate(port)` places the port on the mesh with the solver's rule and
     returns an interface.core.simulation.PortPlacement, or raises with a
@@ -152,17 +153,6 @@ class PortDialog(QDialog):
         self.point_boxes = self._coordinate_boxes(point)
         self.start_boxes = self._coordinate_boxes(start)
         self.end_boxes = self._coordinate_boxes(end)
-
-        # Enhanced gap: the solver's axes only (current along +x, +y or +z).
-        self.axis_combo = QComboBox()
-        for axis in GAP_AXES:
-            self.axis_combo.addItem(f"+{axis}", axis)
-        if is_gap:
-            axis = port.axis
-        else:  # the axis nearest to the direction of the port or of the default
-            reference = np.abs(np.asarray(port.direction if port else default_direction, float))
-            axis = GAP_AXES[int(np.argmax(reference))]
-        self.axis_combo.setCurrentIndex(self.axis_combo.findData(axis))
         width = port.gap_width if is_gap else default_gap_width
         self.gap_width_box = _spin(1e-4, _COORDINATE_LIMIT, 4, from_metres(width, length_unit),
                                    length_unit)
@@ -198,8 +188,7 @@ class PortDialog(QDialog):
         form.addRow(tr("Cut end x, y, z ({unit})").format(unit=length_unit), self.end_row)
         form.addRow(tr("Current direction"), self.direction_combo)
         form.addRow("", self.custom_direction)
-        form.addRow(tr("Gap axis (positive current)"), self.axis_combo)
-        form.addRow(tr("Gap width W"), self.gap_width_box)
+        form.addRow(tr("Gap width W (along the current)"), self.gap_width_box)
         form.addRow(tr("Voltage (peak)"), self.amplitude_box)
         form.addRow(tr("Phase"), self.phase_box)
         self.hint = QLabel()
@@ -218,7 +207,6 @@ class PortDialog(QDialog):
         self.name_edit.textChanged.connect(self._update)
         self.type_combo.currentIndexChanged.connect(self._on_type_choice)
         self.direction_combo.currentIndexChanged.connect(self._on_direction_choice)
-        self.axis_combo.currentIndexChanged.connect(self._update)
         for box in (*self.point_boxes, *self.start_boxes, *self.end_boxes, *self.direction_boxes,
                     self.gap_width_box):
             box.valueChanged.connect(self._update)
@@ -246,14 +234,12 @@ class PortDialog(QDialog):
 
     def port(self) -> PortDef | CutPortDef | GapPortDef:
         """The port as typed (lengths converted to metres)."""
-        source = dict(name=self.name_edit.text().strip(), amplitude=self.amplitude_box.value(),
-                      phase_deg=self.phase_box.value())
+        common = dict(name=self.name_edit.text().strip(), direction=self._direction(),
+                      amplitude=self.amplitude_box.value(), phase_deg=self.phase_box.value())
         if self.port_type == PORT_TYPE_ENHANCED_GAP:
             return GapPortDef(feed_point=self._metres(self.point_boxes),
-                              axis=self.axis_combo.currentData(),
                               gap_width=to_metres(self.gap_width_box.value(), self._unit),
-                              **source)
-        common = dict(direction=self._direction(), **source)
+                              **common)
         if self.port_type == PORT_TYPE_DELTA_GAP_CUT:
             return CutPortDef(p_start=self._metres(self.start_boxes),
                               p_end=self._metres(self.end_boxes), **common)
@@ -275,10 +261,6 @@ class PortDialog(QDialog):
         self.form.setRowVisible(self.point_row, not cut)
         self.form.setRowVisible(self.start_row, cut)
         self.form.setRowVisible(self.end_row, cut)
-        self.form.setRowVisible(self.direction_combo, not gap)
-        self.form.setRowVisible(self.custom_direction,
-                                not gap and self.direction_combo.currentData() == "custom")
-        self.form.setRowVisible(self.axis_combo, gap)
         self.form.setRowVisible(self.gap_width_box, gap)
         if cut:
             hint = tr("The solver feeds every mesh edge lying on the segment from the start to "
@@ -286,12 +268,12 @@ class PortDialog(QDialog):
                       "edges from one side of the conductor to the other; the current crosses "
                       "it along the direction.")
         elif gap:
-            hint = tr("Enhanced gap (Ding et al. 2013): a uniform field V / W along the axis in "
-                      "a cube of side W centred on the point; every RWG function with a "
-                      "triangle in the cube is fed, the parts of triangles exactly. Make W at "
-                      "least as wide as the conductor at the feed, so that its whole "
-                      "cross-section is fed. For a current along −x, −y or −z, add 180° to "
-                      "the phase.")
+            hint = tr("Enhanced gap (Ding et al. 2013): a uniform field V / W along the current "
+                      "direction, in a gap of width W (its length along the direction) across "
+                      "the whole conductor at the point, which must be on the conductor. "
+                      "Another conductor crossing the gap is not fed. As W tends to 0 the "
+                      "result tends to the delta gap on the cut through the point; a real "
+                      "feed gap is about 1 mm.")
         else:
             hint = tr("The solver feeds the mesh edge nearest to the point among the edges "
                       "lying across the current direction (delta gap on one RWG edge).")
@@ -307,8 +289,7 @@ class PortDialog(QDialog):
                 box.blockSignals(True)
                 box.setValue(value)
                 box.blockSignals(False)
-        self.form.setRowVisible(self.custom_direction,
-                                custom and self.port_type != PORT_TYPE_ENHANCED_GAP)
+        self.form.setRowVisible(self.custom_direction, custom)
         self._update()
 
     def _update(self, *_):
@@ -321,7 +302,7 @@ class PortDialog(QDialog):
         self._placement = None
         cut = self.port_type == PORT_TYPE_DELTA_GAP_CUT
         gap = self.port_type == PORT_TYPE_ENHANCED_GAP
-        if not gap and not any(self._direction()):
+        if not any(self._direction()):
             problems.append(tr("The current direction must not be the zero vector."))
         elif cut and self._metres(self.start_boxes) == self._metres(self.end_boxes):
             problems.append(tr("The start and the end of the cut must be two different points."))
@@ -334,8 +315,8 @@ class PortDialog(QDialog):
             p = self._placement
             mid = ", ".join(format_number(from_metres(x, self._unit)) for x in p.midpoint)
             if gap:
-                found = tr("✓ {count} RWG function(s) fed in the gap: cube of side {width} "
-                           "centred on ({middle}) {unit}.").format(
+                found = tr("✓ {count} RWG function(s) fed in the gap of width {width} at "
+                           "({middle}) {unit}.").format(
                     count=p.n_edges, width=format_length(p.gap_width, self._unit), middle=mid,
                     unit=self._unit)
             elif cut:
@@ -356,13 +337,7 @@ class PortDialog(QDialog):
 
 def placement_warnings(placement) -> list[str]:
     """The warnings of a port placement, one line each, ready to show."""
-    lines = []
-    if placement.gap_overflow:
-        lines.append(tr("⚠ The conductor crosses the gap outside its cube: part of its "
-                        "cross-section is not fed and the input impedance is wrong. Make the "
-                        "gap width at least the width of the conductor at the feed."))
-    lines.extend(f"⚠ {message}" for message in placement.warnings)
-    return lines
+    return [f"⚠ {message}" for message in placement.warnings]
 
 
 class StudyDialog(QDialog):

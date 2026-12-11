@@ -303,21 +303,32 @@ def test_format_2_with_a_cut_port_is_refused(tmp_path):
         Project.open(tmp_path)
 
 
-# ---------------------------------------------------------------- enhanced gap (format 4)
+# ---------------------------------------------------------------- enhanced gap (format 5)
 
-GAP = GapPortDef("gap", feed_point=(0.0, 0.0, 0.0), axis="y", gap_width=0.01, amplitude=2.0,
-                 phase_deg=45.0)
+GAP = GapPortDef("gap", feed_point=(0.0, 0.0, 0.0), direction=(0.0, 1.0, 0.0), gap_width=0.01,
+                 amplitude=2.0, phase_deg=45.0)
 
 
 def gap_entry(**changes):
     """A valid enhanced gap port of project.json; `key=...` removes a key."""
-    entry = {"name": "gap", "type": "enhanced_gap", "feed_point": [0.0, 0.0, 0.0], "axis": "y",
-             "gap_width": 0.01, "amplitude": 2.0, "phase_deg": 45.0}
+    entry = {"name": "gap", "type": "enhanced_gap", "feed_point": [0.0, 0.0, 0.0],
+             "direction": [0.0, 1.0, 0.0], "gap_width": 0.01, "amplitude": 2.0,
+             "phase_deg": 45.0}
     for key, value in changes.items():
         if value is ...:
             entry.pop(key)
         else:
             entry[key] = value
+    return entry
+
+
+def v4_gap_entry(**changes):
+    """An enhanced gap port of a format 4 file: an axis "x", "y" or "z"."""
+    entry = gap_entry(direction=..., **changes)
+    entry = {key: entry[key] for key in ("name", "type", "feed_point")} | \
+        {"axis": changes.get("axis", "y")} | \
+        {key: value for key, value in entry.items() if key not in ("name", "type", "feed_point",
+                                                                   "axis")}
     return entry
 
 
@@ -330,23 +341,29 @@ def test_gap_port_is_read(tmp_path):
     assert p.port("gap").voltage == pytest.approx(CUT.voltage)
 
 
+def test_gap_port_takes_any_direction(tmp_path):
+    write(tmp_path, project_dict(ports=[gap_entry(direction=[1.0, 1.0, 0.0])]))
+    assert Project.open(tmp_path).port("gap").direction == (1.0, 1.0, 0.0)
+
+
 def test_gap_port_is_written_with_its_keys_in_order(tmp_path):
     p = Project.create(tmp_path / "p", "P")
     p.add_port(GAP)
     raw = json.loads((tmp_path / "p" / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == FORMAT_VERSION == 4
+    assert raw["format_version"] == FORMAT_VERSION == 5
     assert raw["ports"][0] == gap_entry()
-    assert list(raw["ports"][0]) == ["name", "type", "feed_point", "axis", "gap_width",
+    assert list(raw["ports"][0]) == ["name", "type", "feed_point", "direction", "gap_width",
                                      "amplitude", "phase_deg"]
     assert Project.open(tmp_path / "p").ports == [GAP]
 
 
 @pytest.mark.parametrize("entry, match", [
     (gap_entry(gap_width=...), r"ports\[0\]: missing.*gap_width"),
-    (gap_entry(direction=[0, 1, 0]), r"ports\[0\]: unknown field.*direction"),
+    (gap_entry(direction=...), r"ports\[0\]: missing.*direction"),
+    (gap_entry(axis="y"), r"ports\[0\]: unknown field.*axis"),
     (gap_entry(point=[0, 0, 0]), r"ports\[0\]: unknown field.*point"),
-    (gap_entry(axis="-y"), r"axis must be one of 'x', 'y', 'z'"),
-    (gap_entry(axis=1), r"axis must be one of"),
+    (gap_entry(direction=[0, 0, 0]), r"direction must not be the zero vector"),
+    (gap_entry(direction="y"), r"direction must be a list of 3"),
     (gap_entry(gap_width=0), r"gap_width must be a finite number > 0"),
     (gap_entry(gap_width=-0.01), r"gap_width"),
     (gap_entry(feed_point=[0, 0]), r"feed_point must be a list of 3"),
@@ -361,24 +378,51 @@ def test_bad_gap_ports_are_refused(tmp_path, entry, match):
 def test_a_refused_gap_port_is_not_saved(tmp_path):
     p = Project.create(tmp_path / "p", "P")
     with pytest.raises(ProjectError, match="gap_width"):
-        p.add_port(GapPortDef("g", (0.0, 0.0, 0.0), "x", 0.0))
+        p.add_port(GapPortDef("g", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.0))
     assert p.ports == [] and Project.open(tmp_path / "p").ports == []
 
 
-def test_format_3_opens_as_format_4_without_writing(tmp_path):
+def test_format_3_opens_as_format_5_without_writing(tmp_path):
     write(tmp_path, project_dict(version=3, ports=[port_entry(), cut_entry()]))
     before = (tmp_path / "project.json").read_bytes()
     p = Project.open(tmp_path)
-    assert p.migrated_from == 3 and p.data.format_version == 4
+    assert p.migrated_from == 3 and p.data.format_version == 5
     assert p.ports == [FEED, CUT]
     assert (tmp_path / "project.json").read_bytes() == before
-    p.add_port(GAP)                                  # written in format 4 at the next change
+    p.add_port(GAP)                                  # written in format 5 at the next change
     raw = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == 4
+    assert raw["format_version"] == 5
+
+
+@pytest.mark.parametrize("axis, direction", [
+    ("x", (1.0, 0.0, 0.0)), ("y", (0.0, 1.0, 0.0)), ("z", (0.0, 0.0, 1.0))])
+def test_format_4_gap_axis_becomes_its_direction(tmp_path, axis, direction):
+    write(tmp_path, project_dict(version=4, ports=[port_entry(), v4_gap_entry(axis=axis)]))
+    before = (tmp_path / "project.json").read_bytes()
+    p = Project.open(tmp_path)
+    assert p.migrated_from == 4 and p.data.format_version == 5
+    assert p.ports == [FEED, GapPortDef("gap", (0.0, 0.0, 0.0), direction, 0.01, 2.0, 45.0)]
+    assert (tmp_path / "project.json").read_bytes() == before
+    p.add_port(CUT)                                  # written in format 5 at the next change
+    raw = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
+    assert raw["format_version"] == 5
+    assert raw["ports"][1] == gap_entry(direction=list(direction))
+
+
+@pytest.mark.parametrize("entry, match", [
+    (v4_gap_entry(axis="-y"), r"ports\[0\]\.axis must be one of 'x', 'y', 'z'"),
+    (v4_gap_entry(axis=1), r"axis must be one of"),
+    (gap_entry(), r"ports\[0\]: missing required field\(s\): axis"),
+    (v4_gap_entry(gap_width=...), r"ports\[0\]: missing.*gap_width"),
+])
+def test_bad_format_4_gap_ports_are_refused(tmp_path, entry, match):
+    write(tmp_path, project_dict(version=4, ports=[entry]))
+    with pytest.raises(ProjectError, match=match):
+        Project.open(tmp_path)
 
 
 @pytest.mark.parametrize("version", [2, 3])
 def test_older_format_with_a_gap_port_is_refused(tmp_path, version):
-    write(tmp_path, project_dict(version=version, ports=[gap_entry()]))
+    write(tmp_path, project_dict(version=version, ports=[v4_gap_entry()]))
     with pytest.raises(ProjectError, match=f"'enhanced_gap' is not part of format version {version}"):
         Project.open(tmp_path)

@@ -1,7 +1,8 @@
 """
-Enhanced gap source (Ding et al., 2013, eq. 7): a uniform field V/W over a
-gap of width W around a feed point, feeding every RWG function that has a
-triangle in the gap.
+Enhanced gap source (Ding et al., 2013, eq. 7): a uniform field V/W along a
+direction e_hat in a gap of width W (its length along e_hat) across the
+conductor at the feed point, feeding every RWG function that has a triangle,
+or part of one, in the gap.
 
 enhanced_gap_port(...) -> EnhancedGapPort gives the port as a real vector b_p
 on the RWG edges, like the delta-gap Port (core.py): V = b_p v_p and the port
@@ -9,39 +10,63 @@ current i_p = b_p^T I. Eq. (7) is linear in the gap voltage, which is why one
 vector describes the port. The high-level solvers take the specification
 EnhancedGap (specs.py), resolved with this function once the mesh exists.
 
+The gap: a slab across the conductor connected to the feed point
+----------------------------------------------------------------
+The gap is the region between two terminals: the incident field
+E = (v / W) e_hat fills the slab |(r - r_0) . e_hat| <= W/2, so every path
+along e_hat across the gap sees the voltage v, at every point of the
+conductor's width (the two sides of a gap are equipotential). Across e_hat
+the slab is limited by the conductor itself: the triangles fed are those with
+a part in the slab that are connected to the feed point through the slab
+(two triangles sharing an edge that meets the slab). Hence
+
+- the whole cross-section of the conductor at the feed is fed, whatever its
+  width and its shape (strip, wide plate, bow-tie, tube), with the same voltage
+  across it; W is only the length of the gap;
+- the feed point has to be on the conductor (within W/2 of it), not centred
+  across it;
+- e_hat is any direction ('x', 'y', 'z' or a 3-vector);
+- another conductor crossing the slab (a second strip, the other arm of a
+  folded antenna, a shorting pin) is not fed: it is not connected to the feed
+  point through the slab.
+
+Surfaces perpendicular to e_hat (a ground plane under a monopole fed along
+its axis) carry no current across the gap (rho . e_hat = 0 on them): they are
+left out, so they neither get a weight nor connect the feed to other
+conductors through the slab (the shorting pin of an IFA fed at the ground
+plane stays unfed).
+
+Until 2026-12 the gap was a cube of side W centred on the feed point, on the
+axes x, y, z only: the same W was the length of the gap and the part of the
+conductor's width that was fed, so a conductor wider than W was fed only in
+part (GapSourceWarning, wrong input impedance), the feed point had to be
+centred across the conductor, and any other surface inside the cube was fed.
+For a conductor narrower than W, centred on the feed point and alone in the
+cube, the two regions are the same and so are the results.
+
 Partial triangles (exact integration)
 -------------------------------------
-E^i = (V/W) e_hat inside the window, so eq. (7) is
-    V_m = (V/W) e_hat . integral over (T_m^+- inside the window) of f_m dS.
+E^i = (V/W) e_hat inside the gap, so eq. (7) is
+    V_m = (V/W) e_hat . integral over (T_m^+- inside the gap) of f_m dS.
 f_m is linear on each triangle, so the integral over the clipped part of a
 triangle (area A_c, centroid r_cc) is exact with one point:
     integral = (l_m / 2A) A_c (r_cc - v^+)      on T^+,
                (l_m / 2A) A_c (v^- - r_cc)      on T^-.
 For a triangle entirely inside, A_c = A and r_cc is its centroid: the
-centroid rule of the paper. The two differ only on triangles cut by the edge
-of the window. The centroid rule (removed with multiple_gap_sources) fed such
-a triangle wholly or not at all depending on where its centroid fell, so the
-applied voltage jumped from one mesh to the next: on a gmsh dipole whose gap
-edges were not mesh lines, the input resistance ranged from 63 to 182 Ohm
-instead of 72 Ohm (documentation, user guide "Choosing the mesh size").
+centroid rule of the paper. The two differ only on triangles cut by the
+planes of the gap. The centroid rule fed such a triangle wholly or not at all
+depending on where its centroid fell, so the applied voltage jumped from one
+mesh to the next: on a gmsh dipole whose gap edges were not mesh lines, the
+input resistance ranged from 63 to 182 Ohm instead of 72 Ohm (documentation,
+user guide "Choosing the mesh size").
 
-Gap localisation (a cube, not a band)
--------------------------------------
-The gap window is a cube of side `gap_width` centred on the feed point,
-tested on all three coordinates -- not just the excitation axis. For a simple
-1D wire/strip (the case eq. 7 was derived for), the structure's cross-section
-is already far smaller than gap_width, so this is equivalent to testing the
-excitation axis alone. It stops being equivalent at a junction between
-differently oriented surfaces sharing the feed point (e.g. a monopole blade
-standing on a ground plane): testing only the excitation-axis coordinate
-would then also catch far-away triangles that merely share that coordinate
-with the feed point (a whole band of the ground plane), spuriously exciting
-geometry unrelated to the feed. The cube keeps the excitation local.
+When W tends to 0 on a line of mesh edges, the weights tend to the edge
+lengths l_m: the delta gap on that cut (delta_gap.port_from_cut).
 """
 
 from __future__ import annotations
 
-import warnings
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -49,6 +74,12 @@ import numpy as np
 from harmolab.utils.ports.core import PortDefinitionError
 
 _AXES = {'x': 0, 'y': 1, 'z': 2}
+
+# A triangle whose unit normal n has |n . e_hat| above this is perpendicular to
+# the gap direction (within 0.8 degree): no current crosses the gap on it.
+_PERPENDICULAR = 0.9999
+# Weights below this fraction of the largest one are rounding noise (dropped).
+_ZERO_WEIGHT = 1e-12
 
 
 class GapSourceError(PortDefinitionError):
@@ -60,31 +91,53 @@ class GapSourceError(PortDefinitionError):
 
 
 class GapSourceWarning(UserWarning):
-    """Emitted when the conductor crosses the gap outside the gap window (part of it is not fed)."""
+    """Kept for compatibility: it was emitted when the conductor crossed the cube
+    of the former gap outside it. The gap now takes the whole cross-section of
+    the conductor, so it is no longer emitted."""
 
 
-def _clip_polygon_to_box(polygon, lower, upper):
+def axis_direction(axis, name="feed") -> np.ndarray:
+    """The unit vector of `axis`: 'x', 'y', 'z' or a non-zero 3-vector."""
+    if isinstance(axis, str):
+        if axis not in _AXES:
+            raise PortDefinitionError(
+                f"Port '{name}': axis must be 'x', 'y', 'z' or a 3-vector, got {axis!r}.")
+        e = np.zeros(3)
+        e[_AXES[axis]] = 1.0
+        return e
+    try:
+        v = np.asarray(axis, dtype=float).reshape(-1)
+    except (TypeError, ValueError):
+        raise PortDefinitionError(
+            f"Port '{name}': axis must be 'x', 'y', 'z' or a 3-vector, got {axis!r}.") from None
+    norm = float(np.linalg.norm(v)) if v.shape == (3,) else 0.0
+    if v.shape != (3,) or not np.isfinite(norm) or norm == 0.0:
+        raise PortDefinitionError(
+            f"Port '{name}': axis must be 'x', 'y', 'z' or a non-zero finite 3-vector, got {axis!r}.")
+    return v / norm
+
+
+def _clip_polygon_to_slab(polygon, normal, lower, upper):
     """
     Sutherland-Hodgman clipping of a planar polygon (list of (3,) points) by the
-    axis-aligned box lower <= r <= upper. Returns the clipped polygon (possibly empty).
+    slab lower <= r . normal <= upper. Returns the clipped polygon (possibly empty).
     """
     poly = list(polygon)
-    for axis in range(3):
-        for bound, keep_above in ((lower[axis], True), (upper[axis], False)):
-            if not poly:
-                return poly
-            out = []
-            n = len(poly)
-            for k in range(n):
-                a, b = poly[k], poly[(k + 1) % n]
-                da = (a[axis] - bound) if keep_above else (bound - a[axis])
-                db = (b[axis] - bound) if keep_above else (bound - b[axis])
-                if da >= 0:
-                    out.append(a)
-                if (da >= 0) != (db >= 0):
-                    t = da / (da - db)
-                    out.append(a + t * (b - a))
-            poly = out
+    for bound, keep_above in ((lower, True), (upper, False)):
+        if not poly:
+            return poly
+        out = []
+        n = len(poly)
+        for k in range(n):
+            a, b = poly[k], poly[(k + 1) % n]
+            da = (a @ normal - bound) if keep_above else (bound - a @ normal)
+            db = (b @ normal - bound) if keep_above else (bound - b @ normal)
+            if da >= 0:
+                out.append(a)
+            if (da >= 0) != (db >= 0):
+                t = da / (da - db)
+                out.append(a + t * (b - a))
+        poly = out
     return poly
 
 
@@ -104,73 +157,85 @@ def _polygon_area_centroid(polygon):
     return area, moment / area
 
 
-def _gap_fractions(tri_vertices, tri_area, centroids, feed_pt, half_W):
+def _slab_fractions(tri_vertices, tri_area, centroids, e_hat, lower, upper):
     """
-    For every triangle: the fraction of its area inside the gap cube, and the
-    centroid of that part (equal to the triangle centroid when it is entirely
-    inside). Only triangles whose bounding box meets the cube are clipped.
+    For every triangle: the fraction of its area in the slab
+    lower <= r . e_hat <= upper, and the centroid of that part (the triangle
+    centroid when it is entirely inside). Only triangles that cross a plane of
+    the slab are clipped.
 
     tri_vertices : (N_tri, 3, 3) vertex coordinates, [triangle, vertex, xyz]
     """
-    lower, upper = feed_pt - half_W, feed_pt + half_W
-    vmin = tri_vertices.min(axis=1)                       # (N_tri, 3)
-    vmax = tri_vertices.max(axis=1)
+    s = tri_vertices @ e_hat                                   # (N_tri, 3)
+    smin, smax = s.min(axis=1), s.max(axis=1)
     fraction = np.zeros(tri_vertices.shape[0])
-    part_centroid = centroids.T.copy()                    # (N_tri, 3)
-
-    inside = np.all((vmin >= lower) & (vmax <= upper), axis=1)
+    part_centroid = centroids.T.copy()                         # (N_tri, 3)
+    inside = (smin >= lower) & (smax <= upper)
     fraction[inside] = 1.0
-    touching = np.all((vmax >= lower) & (vmin <= upper), axis=1) & ~inside
-    for t in np.flatnonzero(touching):
+    crossing = (smax > lower) & (smin < upper) & ~inside
+    for t in np.flatnonzero(crossing):
         area, centroid = _polygon_area_centroid(
-            _clip_polygon_to_box([tri_vertices[t, k] for k in range(3)], lower, upper))
+            _clip_polygon_to_slab([tri_vertices[t, k] for k in range(3)], e_hat, lower, upper))
         if area > 0.0:
             fraction[t] = min(area / tri_area[t], 1.0)
             part_centroid[t] = centroid
     return fraction, part_centroid
 
 
-def _warn_if_conductor_crosses_gap_outside_window(label, tri_vertices, fraction, ax_idx, feed_pt, half_W,
-                                                  triangles_plus, triangles_minus, stacklevel=3):
-    """
-    `label` names the port in the message ("Port 0", "Port 'feed'"); stacklevel
-    makes the warning point at the caller's code.
+def _point_triangle_distance(p, a, b, c):
+    """Distance from the point p to the triangle (a, b, c) (closest point by
+    Voronoi regions, Ericson, Real-Time Collision Detection, 5.1.5)."""
+    ab, ac, ap = b - a, c - a, p - a
+    d1, d2 = ab @ ap, ac @ ap
+    if d1 <= 0 and d2 <= 0:
+        return float(np.linalg.norm(ap))
+    bp = p - b
+    d3, d4 = ab @ bp, ac @ bp
+    if d3 >= 0 and d4 <= d3:
+        return float(np.linalg.norm(bp))
+    vc = d1 * d4 - d3 * d2
+    if vc <= 0 and d1 >= 0 and d3 <= 0:
+        return float(np.linalg.norm(p - (a + d1 / (d1 - d3) * ab)))
+    cp = p - c
+    d5, d6 = ab @ cp, ac @ cp
+    if d6 >= 0 and d5 <= d6:
+        return float(np.linalg.norm(cp))
+    vb = d5 * d2 - d1 * d6
+    if vb <= 0 and d2 >= 0 and d6 <= 0:
+        return float(np.linalg.norm(p - (a + d2 / (d2 - d6) * ac)))
+    va = d3 * d6 - d5 * d4
+    if va <= 0 and (d4 - d3) >= 0 and (d5 - d6) >= 0:
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        return float(np.linalg.norm(p - (b + w * (c - b))))
+    denom = 1.0 / (va + vb + vc)
+    return float(np.linalg.norm(p - (a + ab * (vb * denom) + ac * (vc * denom))))
 
-    Warn when the conductor runs ACROSS the gap outside the cube: a triangle that
-    lies in the gap slab along the excitation axis, reaches beyond the cube on a
-    transverse coordinate, belongs to a surface that contains the excitation
-    direction, and shares an RWG edge with a fed triangle. The part of the gap
-    cross-section it covers is not fed, which the input impedance does not show.
-    Surfaces perpendicular to the excitation direction (a ground plane under a
-    monopole fed along its axis) carry no current across the gap and are ignored.
-    """
-    tol = 1e-9 * max(half_W, 1e-30)
-    in_slab = ((tri_vertices[:, :, ax_idx].max(axis=1) > feed_pt[ax_idx] - half_W + tol)
-               & (tri_vertices[:, :, ax_idx].min(axis=1) < feed_pt[ax_idx] + half_W - tol))
-    transverse = [k for k in range(3) if k != ax_idx]
-    beyond = np.zeros(tri_vertices.shape[0], dtype=bool)
-    for k in transverse:
-        beyond |= np.abs(tri_vertices[:, :, k] - feed_pt[k]).max(axis=1) > half_W + tol
-    normals = np.cross(tri_vertices[:, 1] - tri_vertices[:, 0], tri_vertices[:, 2] - tri_vertices[:, 0])
-    norm = np.linalg.norm(normals, axis=1)
-    along = np.ones_like(norm, dtype=bool)
-    ok = norm > 0
-    along[ok] = np.abs(normals[ok, ax_idx] / norm[ok]) < 0.9  # the surface contains the excitation axis
-    fed = fraction > 0
-    neighbour_of_fed = np.zeros(tri_vertices.shape[0], dtype=bool)
-    pair_fed = fed[triangles_plus] | fed[triangles_minus]
-    neighbour_of_fed[triangles_plus[pair_fed]] = True
-    neighbour_of_fed[triangles_minus[pair_fed]] = True
-    suspicious = in_slab & beyond & along & neighbour_of_fed
-    if np.any(suspicious):
-        warnings.warn(
-            f"Port {label}: the conductor crosses the gap outside the gap window "
-            f"(gap_width={2 * half_W:.4g} m, a cube centred on feed_point={feed_pt}): "
-            f"{int(np.count_nonzero(suspicious))} triangle(s) in the gap reach beyond it "
-            f"across the conductor and are not fed, so only part of the gap cross-section "
-            f"is excited and the input impedance is wrong. Make gap_width at least as wide "
-            f"as the conductor at the feed.",
-            GapSourceWarning, stacklevel=stacklevel)
+
+def _connected_through_slab(candidates, tri_index, tri_vertices, e_hat, lower, upper, seed):
+    """The candidate triangles reached from `seed` through edges that meet the
+    slab (two triangles sharing two vertices)."""
+    owners: dict[tuple[int, int], list[int]] = {}
+    sides: dict[int, list[tuple[int, int]]] = {}
+    for t in candidates:
+        v = tri_index[t]
+        crossing_sides = []
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            key = (int(min(v[i], v[j])), int(max(v[i], v[j])))
+            owners.setdefault(key, []).append(t)
+            si, sj = tri_vertices[t, i] @ e_hat, tri_vertices[t, j] @ e_hat
+            if max(si, sj) > lower and min(si, sj) < upper:   # this side meets the slab
+                crossing_sides.append(key)
+        sides[t] = crossing_sides
+    reached = {seed}
+    queue = deque([seed])
+    while queue:
+        t = queue.popleft()
+        for key in sides[t]:
+            for u in owners[key]:
+                if u not in reached:
+                    reached.add(u)
+                    queue.append(u)
+    return reached
 
 
 def _triangle_vertices(points, triangles):
@@ -182,40 +247,59 @@ def _triangle_vertices(points, triangles):
     return tri_vertices, tri_area
 
 
-def _gap_window(label, feed_pt, ax_idx, half_W, triangles, tri_vertices, tri_area, stacklevel):
+def _gap_triangles(name, feed_pt, e_hat, gap_width, triangles, tri_vertices, tri_area):
     """
-    Weights of eq. (7) for one gap: (window_p, window_n, shift_p, shift_n), each
-    per RWG edge. window = fraction of T+/T- inside the cube; shift = correction
-    of rho . e_hat when only part of the triangle is inside (see "Partial
-    triangles" above): the rho vectors are taken at the centroid of that part.
+    (fraction, part_centroid, (lower, upper)) of every triangle in the gap of
+    port `name`: fraction = 0 outside the gap and on the triangles not
+    connected to the feed point through it (see the module docstring).
     """
-    centroids    = triangles.triangles_center          # (3, num_triangles)
-    tri_plus_idx = triangles.triangles_plus            # (num_edges,)
-    tri_minus_idx= triangles.triangles_minus           # (num_edges,)
+    centre = float(feed_pt @ e_hat)
+    lower, upper = centre - gap_width / 2.0, centre + gap_width / 2.0
+    fraction, part_centroid = _slab_fractions(tri_vertices, tri_area, triangles.triangles_center,
+                                              e_hat, lower, upper)
+    normals = np.cross(tri_vertices[:, 1] - tri_vertices[:, 0], tri_vertices[:, 2] - tri_vertices[:, 0])
+    norm = np.linalg.norm(normals, axis=1)
+    cosine = np.abs(normals @ e_hat) / np.where(norm > 0, norm, 1.0)
+    candidates = np.flatnonzero((fraction > 0) & (cosine < _PERPENDICULAR))
+    if candidates.size == 0:
+        raise GapSourceError(_no_edge_message(name, feed_pt, e_hat, gap_width))
 
-    fraction, part_centroid = _gap_fractions(tri_vertices, tri_area, centroids, feed_pt, half_W)
-    window_p = fraction[tri_plus_idx]
-    window_n = fraction[tri_minus_idx]
-    offset = part_centroid.T - centroids                       # (3, num_triangles)
-    shift_p = offset[ax_idx, tri_plus_idx]                     # r_cc - r_c on T+
-    shift_n = -offset[ax_idx, tri_minus_idx]                   # -(r_cc - r_c) on T-
-    _warn_if_conductor_crosses_gap_outside_window(
-        label, tri_vertices, fraction, ax_idx, feed_pt, half_W,
-        np.asarray(tri_plus_idx).astype(int), np.asarray(tri_minus_idx).astype(int),
-        stacklevel=stacklevel + 1)
-    return window_p, window_n, shift_p, shift_n
+    # The conductor to feed: the one nearest to the feed point.
+    distances = np.array([_point_triangle_distance(feed_pt, *tri_vertices[t]) for t in candidates])
+    nearest = int(np.argmin(distances))
+    if distances[nearest] > gap_width / 2.0:
+        raise PortDefinitionError(
+            f"Port '{name}': feed_point={feed_pt} is {distances[nearest]:.4g} m from the conductor, "
+            f"more than half the gap width ({gap_width / 2.0:.4g} m). Put the feed point on the "
+            f"conductor, where the gap is.")
+    tri_index = np.asarray(triangles.triangles)[:3].astype(int).T     # (N_tri, 3)
+    reached = _connected_through_slab(candidates, tri_index, tri_vertices, e_hat, lower, upper,
+                                      int(candidates[nearest]))
+    keep = np.zeros(fraction.shape, dtype=bool)
+    keep[sorted(reached)] = True
+    return np.where(keep, fraction, 0.0), part_centroid, (lower, upper)
 
 
-def _no_edge_message(label, feed_pt, axis, gap_width):
+def _gap_region(tri_vertices, fraction, e_hat, bounds):
+    """The gap on the conductor: the part of every triangle fed, as polygons."""
+    region = []
+    for t in np.flatnonzero(fraction > 0):
+        if fraction[t] == 1.0:
+            polygon = tri_vertices[t].copy()
+        else:
+            polygon = np.array(_clip_polygon_to_slab([tri_vertices[t, k] for k in range(3)],
+                                                     e_hat, *bounds))
+        polygon.setflags(write=False)
+        region.append(polygon)
+    return tuple(region)
+
+
+def _no_edge_message(name, feed_pt, e_hat, gap_width):
     return (
-        f"Port {label} (feed_point={feed_pt}, axis='{axis}', "
-        f"gap_width={gap_width:.4g}): no RWG edge found within the gap. "
-        f"Check that feed_point lies on (or very near) the mesh, that "
-        f"gap_width is large enough to reach at least one triangle on every "
-        f"side of the feed you intend to excite, and that the axis matches "
-        f"the actual direction current should flow at this feed (e.g. the "
-        f"antenna's own axis at a junction, not just the axis you happen to "
-        f"be thinking of)."
+        f"Port '{name}' (feed_point={feed_pt}, axis={e_hat}, gap_width={gap_width:.4g}): "
+        f"no RWG edge found within the gap. Check that feed_point lies on the conductor and "
+        f"that the axis is the direction the current flows at the feed (the conductor must "
+        f"not be perpendicular to it)."
     )
 
 
@@ -227,23 +311,25 @@ class EnhancedGapPort:
     Attributes
     ----------
     name         : str          label used in results
-    edge_indices : (n_p,) int   RWG edges with a triangle in the gap (the "feeding edges")
+    edge_indices : (n_p,) int   RWG edges fed (non-zero weight; the "feeding edges")
     weights      : (n_p,) float b_p on those edges:  l_m / (2W) [chi+ (rho+ . e + shift+)
                                                      + chi- (rho- . e + shift-)]
-    feed_point   : (3,) float   centre of the gap cube (m)
-    axis         : 'x' | 'y' | 'z'  excitation direction e_hat
-    gap_width    : float        W, side of the gap cube (m)
+    feed_point   : (3,) float   a point of the gap on the conductor (m)
+    axis         : 'x' | 'y' | 'z' or (3,) float   excitation direction e_hat
+    gap_width    : float        W, length of the gap along e_hat (m)
+    region       : tuple of (k, 3) float   the gap on the conductor: the part of
+                                every triangle fed, as polygons (m), for drawing
+                                (empty for a port built by hand)
 
-    V = b_p v_p (eq. 7 for a gap voltage v_p) and i_p = b_p^T I. A weight may
-    be 0 on a feeding edge (rho . e = 0 there); the edge still belongs to the
-    port (it has a triangle in the gap).
+    V = b_p v_p (eq. 7 for a gap voltage v_p) and i_p = b_p^T I.
     """
     name: str
     edge_indices: np.ndarray
     weights: np.ndarray
     feed_point: np.ndarray
-    axis: str
+    axis: object
     gap_width: float
+    region: tuple = ()
 
     def __post_init__(self):
         idx = np.array(self.edge_indices, dtype=np.int64).reshape(-1)
@@ -261,9 +347,8 @@ class EnhancedGapPort:
                 f"Port '{self.name}': edge indices must be distinct and >= 0, got {idx}.")
         if p.shape != (3,) or not np.all(np.isfinite(p)):
             raise PortDefinitionError(f"Port '{self.name}': feed_point must be a finite 3-vector.")
-        if self.axis not in _AXES:
-            raise PortDefinitionError(
-                f"Port '{self.name}': axis must be 'x', 'y' or 'z', got {self.axis!r}.")
+        direction = axis_direction(self.axis, self.name)
+        axis = self.axis if isinstance(self.axis, str) else tuple(float(x) for x in direction)
         if not (np.isfinite(self.gap_width) and self.gap_width > 0):
             raise PortDefinitionError(
                 f"Port '{self.name}': gap_width must be > 0, got {self.gap_width!r}.")
@@ -272,7 +357,13 @@ class EnhancedGapPort:
         object.__setattr__(self, "edge_indices", idx)
         object.__setattr__(self, "weights", w)
         object.__setattr__(self, "feed_point", p)
+        object.__setattr__(self, "axis", axis)
         object.__setattr__(self, "gap_width", float(self.gap_width))
+
+    @property
+    def direction(self) -> np.ndarray:
+        """Unit vector e_hat of the axis: the direction of positive current."""
+        return axis_direction(self.axis, self.name)
 
     @property
     def n_edges(self) -> int:
@@ -295,16 +386,16 @@ def enhanced_gap_port(points, triangles, edges, vecteurs_rho, feed_point, axis, 
     """
     Enhanced gap source at `feed_point` as a port (see EnhancedGapPort).
 
-    Cube of side `gap_width` centred on `feed_point`, eq. (7) integrated
-    exactly over the part of each triangle inside it. For a gap voltage v the
-    excitation is V = v * port.incidence_vector(edges).
+    The gap: the slab of width `gap_width` along `axis` ('x', 'y', 'z' or a
+    3-vector) centred on `feed_point`, across the conductor connected to the
+    feed point; eq. (7) integrated exactly over the part of each triangle in
+    it. For a gap voltage v the excitation is V = v * port.incidence_vector(edges).
 
-    Raises PortDefinitionError for an invalid axis, gap_width or feed_point,
-    and GapSourceError (a PortDefinitionError) if no RWG edge is in the gap.
-    Emits GapSourceWarning when the conductor crosses the gap outside the cube.
+    Raises PortDefinitionError for an invalid axis, gap_width or feed_point, or
+    a feed point farther than gap_width / 2 from the conductor; GapSourceError
+    (a PortDefinitionError) if no RWG edge is in the gap.
     """
-    if axis not in _AXES:
-        raise PortDefinitionError(f"Port '{name}': axis must be 'x', 'y' or 'z', got {axis!r}.")
+    e_hat = axis_direction(axis, name)
     gap_width = float(gap_width)
     if not (np.isfinite(gap_width) and gap_width > 0):
         raise PortDefinitionError(f"Port '{name}': gap_width must be > 0, got {gap_width!r}.")
@@ -312,20 +403,22 @@ def enhanced_gap_port(points, triangles, edges, vecteurs_rho, feed_point, axis, 
     if feed_pt.shape != (3,) or not np.all(np.isfinite(feed_pt)):
         raise PortDefinitionError(f"Port '{name}': feed_point must be a finite 3-vector.")
 
-    ax_idx = _AXES[axis]
     tri_vertices, tri_area = _triangle_vertices(points, triangles)
-    window_p, window_n, shift_p, shift_n = _gap_window(
-        f"'{name}'", feed_pt, ax_idx, gap_width / 2.0, triangles, tri_vertices, tri_area,
-        stacklevel=3)
+    fraction, part_centroid, bounds = _gap_triangles(name, feed_pt, e_hat, gap_width, triangles,
+                                                     tri_vertices, tri_area)
 
-    port_indices = np.where((window_p > 0) | (window_n > 0))[0]
-    if port_indices.size == 0:
-        raise GapSourceError(_no_edge_message(f"'{name}'", feed_pt, axis, gap_width))
-
-    # eq. (7) with v = 1.
-    rho_p_dot = vecteurs_rho.vecteur_rho_plus[ax_idx, :]
-    rho_n_dot = vecteurs_rho.vecteur_rho_minus[ax_idx, :]
-    b = (edges.edges_length / (2.0 * gap_width)) * (
-        window_p * (rho_p_dot + shift_p) + window_n * (rho_n_dot + shift_n))
-    return EnhancedGapPort(name=name, edge_indices=port_indices, weights=b[port_indices],
-                           feed_point=feed_pt, axis=axis, gap_width=gap_width)
+    # eq. (7) with v = 1, rho taken at the centroid of the part in the gap.
+    plus = np.asarray(triangles.triangles_plus).astype(int)
+    minus = np.asarray(triangles.triangles_minus).astype(int)
+    offset = (part_centroid - np.asarray(triangles.triangles_center).T) @ e_hat    # (r_cc - r_c) . e
+    rho_p = e_hat @ vecteurs_rho.vecteur_rho_plus
+    rho_n = e_hat @ vecteurs_rho.vecteur_rho_minus
+    b = (np.asarray(edges.edges_length, dtype=float) / (2.0 * gap_width)) * (
+        fraction[plus] * (rho_p + offset[plus]) + fraction[minus] * (rho_n - offset[minus]))
+    largest = float(np.max(np.abs(b))) if b.size else 0.0
+    if largest == 0.0:
+        raise GapSourceError(_no_edge_message(name, feed_pt, e_hat, gap_width))
+    fed = np.flatnonzero(np.abs(b) > _ZERO_WEIGHT * largest)
+    return EnhancedGapPort(name=name, edge_indices=fed, weights=b[fed], feed_point=feed_pt,
+                           axis=axis, gap_width=gap_width,
+                           region=_gap_region(tri_vertices, fraction, e_hat, bounds))
