@@ -367,4 +367,9 @@ FRENCH = {
     "Change port '{name}'": "Modifier le port « {name} »",
     "Remove port '{name}'": "Supprimer le port « {name} »",
     "Change study settings": "Modifier les réglages de l'étude",
+    # Save (main_window.py)
+    "&Save project": "&Enregistrer le projet",
+    "Save failed": "Échec de l'enregistrement",
+    "Project saved: {path}": "Projet enregistré : {path}",
+    "Project saved": "Projet enregistré",
 }

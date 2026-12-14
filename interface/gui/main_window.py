@@ -360,6 +360,9 @@ class MainWindow(QMainWindow):
         file_menu = self._menu(bar, "&File")
         self.act_new = self._action("&New project…", self._on_new_project, QKeySequence.StandardKey.New)
         self.act_open = self._action("&Open project…", self._on_open_project, QKeySequence.StandardKey.Open)
+        # Every change is already saved when it is made: Save writes project.json
+        # again (and an older format in the current one), to be sure.
+        self.act_save = self._action("&Save project", self.save_project, QKeySequence.StandardKey.Save)
         # A mesh always lives in a project: disabled until one is open.
         self.act_import = self._action("&Import mesh…", self._on_import_mesh, QKeySequence("Ctrl+I"))
         # Images of the 3-D view (a figure for a paper, a slide, ...).
@@ -368,7 +371,7 @@ class MainWindow(QMainWindow):
         self.act_copy_image = self._action("&Copy image", self.copy_image,
                                            QKeySequence("Ctrl+Shift+C"))
         act_quit = self._action("&Quit", self.close, QKeySequence.StandardKey.Quit)
-        for action in (self.act_new, self.act_open, None, self.act_import, None,
+        for action in (self.act_new, self.act_open, self.act_save, None, self.act_import, None,
                        self.act_export_image, self.act_copy_image, None, act_quit):
             file_menu.addSeparator() if action is None else file_menu.addAction(action)
 
@@ -490,6 +493,7 @@ class MainWindow(QMainWindow):
         port = self._selected_port_name()
         self.act_new.setEnabled(idle)
         self.act_open.setEnabled(idle)
+        self.act_save.setEnabled(has_project)
         self.act_import.setEnabled(has_project and idle)
         self.act_add_port.setEnabled(has_mesh and idle)
         self.act_edit_port.setEnabled(has_mesh and idle and port is not None)
@@ -609,6 +613,21 @@ class MainWindow(QMainWindow):
             self.log(warning, "warning")
         if project.warnings:
             self.statusBar().showMessage(tr("Opened with warnings — see the console"))
+        return True
+
+    def save_project(self) -> bool:
+        """Write project.json now. Each change is saved when it is made, so this
+        only rewrites the file (in the current format, for a project of an
+        older one)."""
+        if self.project is None:
+            return False
+        try:
+            self.project.save()
+        except ProjectError as error:
+            self._report_error(tr("Save failed"), error)
+            return False
+        self.log(tr("Project saved: {path}").format(path=self.project.project_file))
+        self.statusBar().showMessage(tr("Project saved"), 5000)
         return True
 
     def _on_import_mesh(self):

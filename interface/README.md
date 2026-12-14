@@ -78,6 +78,10 @@ after an installation). The main window then takes its place, maximized and alre
    is changed by a double click and removed by *Simulation > Remove port* or the Del key
    (after a confirmation).
 
+   Every change is saved in `project.json` as soon as it is made. *File > Save project*
+   (Ctrl+S) writes it again, to be sure; a project of an older format is then written in the
+   current one at once.
+
    *Edit > Undo* (Ctrl+Z) and *Edit > Redo* (Ctrl+Y or Ctrl+Shift+Z) go back and forth
    through the changes of the session: add, change or remove a port, change the study, import
    a mesh. The menu names the change ("Undo Remove port 'P1'"). Each step restores the mesh,

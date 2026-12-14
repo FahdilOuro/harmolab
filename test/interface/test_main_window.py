@@ -19,7 +19,9 @@ from matplotlib.text import Text  # noqa: E402
 from PySide6.QtCore import QEventLoop  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox  # noqa: E402
 
-from interface.core import CutPortDef, GapPortDef, PortDef, StudyDef, load_msh  # noqa: E402,E501
+from interface.core import (  # noqa: E402
+    CutPortDef, GapPortDef, PortDef, ProjectError, StudyDef, load_msh,
+)
 from interface.core.simulation import (  # noqa: E402
     COMPLETED, STOPPED, PortPlacementError, SolverMesh, list_runs, load_run, locate_port,
 )
@@ -325,6 +327,47 @@ def test_undo_redo_of_ports_and_study(window, monkeypatch):
 
     assert window.open_project(window.project.path)
     assert window.undo_stack.count() == 0 and not window.act_undo.isEnabled()
+
+
+def test_save_rewrites_the_project_file(window, monkeypatch):
+    """Ctrl+S: the project is already saved; Save writes project.json again,
+    in the current format, and says so."""
+    import json
+
+    from PySide6.QtGui import QKeySequence
+
+    from interface.core import Project
+    from interface.core.project import FORMAT_VERSION
+
+    assert window.act_save.shortcut() == QKeySequence(QKeySequence.StandardKey.Save)
+    assert window.act_save.isEnabled()
+    raw = json.loads(window.project.project_file.read_text(encoding="utf-8"))
+    raw["format_version"] = 4                         # an older file, opened and migrated
+    window.project.project_file.write_text(json.dumps(raw), encoding="utf-8")
+    assert window.open_project(window.project.path)
+    assert window.project.migrated_from == 4
+    window.act_save.trigger()
+    saved = json.loads(window.project.project_file.read_text(encoding="utf-8"))
+    assert saved["format_version"] == FORMAT_VERSION
+    assert Project.open(window.project.path).state() == window.project.state()
+    assert "Project saved: " in window.console.toPlainText().splitlines()[-1]
+
+    errors = []
+    monkeypatch.setattr(window, "_report_error", lambda title, error: errors.append(title))
+    monkeypatch.setattr(window.project, "save",
+                        lambda: (_ for _ in ()).throw(ProjectError("disk full")))
+    assert not window.save_project()
+    assert errors == ["Save failed"]
+
+
+def test_save_needs_a_project(app):
+    from interface.gui.main_window import MainWindow
+
+    w = MainWindow()
+    try:
+        assert not w.act_save.isEnabled() and not w.save_project()
+    finally:
+        w.close()
 
 
 def test_undo_is_disabled_during_a_run(window, monkeypatch):
