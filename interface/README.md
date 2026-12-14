@@ -77,6 +77,17 @@ after an installation). The main window then takes its place, maximized and alre
    provide such edges: for a strip, a line across it at the feed. A port selected in the tree
    is changed by a double click and removed by *Simulation > Remove port* or the Del key
    (after a confirmation).
+
+   *Edit > Undo* (Ctrl+Z) and *Edit > Redo* (Ctrl+Y or Ctrl+Shift+Z) go back and forth
+   through the changes of the session: add, change or remove a port, change the study, import
+   a mesh. The menu names the change ("Undo Remove port 'P1'"). Each step restores the mesh,
+   ports and study as they were (`Project.state()` / `Project.restore()`) and saves at once;
+   an earlier mesh is read again from `meshes/`, where an import never deletes the previous
+   file. Runs are not changes: undo never deletes or restores a run (a result computed
+   with other settings shows as outdated). Not available during a run; the history is
+   emptied when a project is opened or created. If a step cannot be restored (an earlier
+   mesh deleted by hand), the project is left as it is, the error is shown and the history
+   is emptied.
 3. *Simulation > Study settings…*: the frequency and Z0 (for S11). The dialog compares the
    longest mesh edge with λ (rule of thumb: shorter than λ/10).
 4. *Simulation > Run* (F5). The solver runs in another process: its messages appear in the

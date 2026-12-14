@@ -30,8 +30,11 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QKeyCombination, QProcess, QProcessEnvironment, QSettings, Qt
-from PySide6.QtGui import QAction, QActionGroup, QFont, QImage, QKeySequence
+import shiboken6
+from PySide6.QtCore import QKeyCombination, QProcess, QProcessEnvironment, QSettings, Qt, QTimer
+from PySide6.QtGui import (
+    QAction, QActionGroup, QFont, QImage, QKeySequence, QUndoCommand, QUndoStack,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDockWidget,
     QDoubleSpinBox, QFileDialog, QHeaderView, QInputDialog, QLabel, QMainWindow, QMenu,
@@ -143,6 +146,38 @@ def _busy():
         QApplication.restoreOverrideCursor()
 
 
+class _ProjectChange(QUndoCommand):
+    """One change of the project in the undo stack of the window.
+
+    It keeps the project's state (mesh, ports, study) before and after the
+    change: undo restores the first, redo the second. It is pushed once the
+    change is made and saved, so the redo that QUndoStack.push() runs at once
+    does nothing. `label` is English, translated when shown (the language may
+    change); `select` is the tree item to select after undo / redo.
+    """
+
+    def __init__(self, window, label: str, args: dict, before, after,
+                 select_before=None, select_after=None):
+        super().__init__()
+        self._window = window
+        self.label, self.args = label, args
+        self._states = {"undo": (before, select_before), "redo": (after, select_after)}
+        self._pushed = False
+
+    def text_now(self) -> str:
+        """The change, in the current language."""
+        return tr(self.label).format(**self.args)
+
+    def undo(self):
+        self._window._restore_state(self, "undo")
+
+    def redo(self):
+        if not self._pushed:   # push(): the change is already made
+            self._pushed = True
+            return
+        self._window._restore_state(self, "redo")
+
+
 class MainWindow(QMainWindow):
 
     def __init__(self, view3d_theme: dict | None = None, theme_name: str = "Light",
@@ -213,6 +248,11 @@ class MainWindow(QMainWindow):
 
         if self._orthographic:
             self.plotter.enable_parallel_projection()
+
+        # Undo / redo of the changes to the project (ports, study, mesh), for
+        # the session: emptied when another project is opened or created.
+        self.undo_stack = QUndoStack(self)
+        self.undo_stack.indexChanged.connect(self._on_undo_index_changed)
 
         self._build_docks()
         self._build_menus()
@@ -332,6 +372,16 @@ class MainWindow(QMainWindow):
                        self.act_export_image, self.act_copy_image, None, act_quit):
             file_menu.addSeparator() if action is None else file_menu.addAction(action)
 
+        edit_menu = self._menu(bar, "&Edit")
+        self.act_undo = self._action("&Undo", self.undo_stack.undo, QKeySequence.StandardKey.Undo)
+        self.act_redo = self._action("&Redo", self.undo_stack.redo)
+        self.act_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
+        # Their text names the change ("Undo Remove port 'P1'"), in the current language.
+        self._translated(self.act_undo.setText, lambda: self._undo_redo_text("undo"))
+        self._translated(self.act_redo.setText, lambda: self._undo_redo_text("redo"))
+        edit_menu.addAction(self.act_undo)
+        edit_menu.addAction(self.act_redo)
+
         sim_menu = self._menu(bar, "&Simulation")
         self.act_add_port = self._action("&Add port…", self.add_port_dialog, QKeySequence("Ctrl+P"))
         self.act_edit_port = self._action("&Edit port…", self._on_edit_selected_port)
@@ -450,6 +500,62 @@ class MainWindow(QMainWindow):
         self.act_stop.setEnabled(self.running)
         self.act_export_image.setEnabled(has_mesh)
         self.act_copy_image.setEnabled(has_mesh)
+        # Not during a run: it uses the project's settings.
+        self.act_undo.setEnabled(has_project and idle and self.undo_stack.canUndo())
+        self.act_redo.setEnabled(has_project and idle and self.undo_stack.canRedo())
+        self.act_undo.setText(self._undo_redo_text("undo"))
+        self.act_redo.setText(self._undo_redo_text("redo"))
+
+    # ------------------------------------------------------------------- undo / redo
+
+    def _on_undo_index_changed(self, _index: int):
+        # The stack, deleted with the window, empties itself (and says so) on the way.
+        if shiboken6.isValid(self.undo_stack):
+            self._update_actions()
+
+    def _undo_redo_text(self, which: str) -> str:
+        """ "Undo <change>" / "Redo <change>", or "Undo" / "Redo" if there is none."""
+        stack = getattr(self, "undo_stack", None)
+        index = None
+        if stack is not None:
+            index = stack.index() - 1 if which == "undo" else stack.index()
+        command = stack.command(index) if stack is not None and 0 <= index < stack.count() else None
+        if command is None:
+            return tr("&Undo") if which == "undo" else tr("&Redo")
+        text = tr("&Undo {change}") if which == "undo" else tr("&Redo {change}")
+        return text.format(change=command.text_now())
+
+    def _record(self, label: str, before, select_before=None, select_after=None, **args):
+        """Push the change just made (project state `before` -> now) on the undo
+        stack, unless it changed nothing."""
+        after = self.project.state()
+        if after != before:
+            self.undo_stack.push(_ProjectChange(self, label, args, before, after,
+                                                select_before, select_after))
+
+    def _restore_state(self, command: _ProjectChange, which: str):
+        """Undo ("undo") or redo ("redo") `command`: put back its state."""
+        state, select = command._states[which]
+        try:
+            with _busy():   # reading a mesh may take a few seconds
+                mesh_changed = self.project.restore(state)
+        except ProjectError as error:
+            self._report_error(tr("Undo failed") if which == "undo" else tr("Redo failed"), error)
+            # The project is as before, but no longer where the history says:
+            # the history is dropped (after this command has returned).
+            QTimer.singleShot(0, self.undo_stack.clear)
+            return
+        message = tr("Undone: {change}.") if which == "undo" else tr("Redone: {change}.")
+        self.log(message.format(change=command.text_now()))
+        if mesh_changed:
+            if self.project.surface_mesh is None:
+                self._clear_mesh()
+            else:
+                self._show_mesh(self.project.surface_mesh)
+            for warning in self.project.warnings:
+                self.log(warning, "warning")
+        else:
+            self._after_model_change(select=select)
 
     # ------------------------------------------------------------ project actions
 
@@ -520,6 +626,7 @@ class MainWindow(QMainWindow):
             self._report_error(tr("Import failed"), tr("Open or create a project first."))
             return False
         self.log(tr("Importing {path} …").format(path=filename))
+        before = self.project.state()
         try:
             with _busy():
                 mesh = self.project.import_mesh(filename)
@@ -528,11 +635,13 @@ class MainWindow(QMainWindow):
             return False
         self.log(tr("Mesh of the project: {path}").format(path=self.project.data.mesh.path))
         self._show_mesh(mesh)
+        self._record("Import mesh {file}", before, file=Path(filename).name)
         return True
 
     def _set_project(self, project: Project):
         """Make `project` the open one: title, menus, mesh, ports, last result."""
         self.project = project
+        self.undo_stack.clear()        # the history belongs to the previous project
         self.setWindowTitle(f"{project.name} — {APP_TITLE}")
         self.log(tr("Project '{name}' ({path})").format(name=project.name, path=project.path))
         self.run = latest_completed_run(project)
@@ -607,6 +716,7 @@ class MainWindow(QMainWindow):
         if not accepted:
             return False
         new = dialog.port()
+        before = self.project.state()
         try:
             if port is None:
                 self.project.add_port(new)
@@ -630,6 +740,12 @@ class MainWindow(QMainWindow):
         for line in placement_warnings(placed):
             self.log(line, "warning")
         self._after_model_change(select=(PORT, new.name))
+        if port is None:
+            self._record("Add port '{name}'", before, (PORT, None), (PORT, new.name),
+                         name=new.name)
+        else:
+            self._record("Change port '{name}'", before, (PORT, port.name), (PORT, new.name),
+                         name=new.name)
         return True
 
     def add_port_dialog(self) -> bool:
@@ -641,6 +757,7 @@ class MainWindow(QMainWindow):
         return self._port_dialog(self.project.port(name))
 
     def remove_port(self, name: str) -> bool:
+        before = self.project.state()
         try:
             self.project.remove_port(name)
         except ProjectError as error:
@@ -648,6 +765,7 @@ class MainWindow(QMainWindow):
             return False
         self.log(tr("Removed port '{name}'.").format(name=name))
         self._after_model_change(select=(PORT, None))
+        self._record("Remove port '{name}'", before, (PORT, name), (PORT, None), name=name)
         return True
 
     def _on_edit_selected_port(self):
@@ -673,6 +791,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False
         study = dialog.study()
+        before = self.project.state()
         try:
             self.project.set_study(study)
         except ProjectError as error:
@@ -682,6 +801,7 @@ class MainWindow(QMainWindow):
             frequency=format_frequency(study.frequency),
             z0=format_number(study.reference_impedance)))
         self._after_model_change(select=(STUDY, None))
+        self._record("Change study settings", before, (STUDY, None), (STUDY, None))
         if self.act_run.isEnabled():  # the settings are saved; the run is a separate step
             self.log(tr("Simulation > Run (F5) starts the computation."))
         return True

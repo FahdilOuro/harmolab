@@ -352,4 +352,19 @@ FRENCH = {
         "Port « {name} » ajouté (enhanced gap, {count} fonction(s) RWG alimentée(s)).",
     "Changed port '{name}' (enhanced gap, {count} RWG function(s) fed).":
         "Port « {name} » modifié (enhanced gap, {count} fonction(s) RWG alimentée(s)).",
+    # Undo / redo (main_window.py, _ProjectChange)
+    "&Edit": "É&dition",
+    "&Undo": "&Annuler",
+    "&Redo": "&Rétablir",
+    "&Undo {change}": "&Annuler : {change}",
+    "&Redo {change}": "&Rétablir : {change}",
+    "Undo failed": "Annulation impossible",
+    "Redo failed": "Rétablissement impossible",
+    "Undone: {change}.": "Annulé : {change}.",
+    "Redone: {change}.": "Rétabli : {change}.",
+    "Import mesh {file}": "Importer le maillage {file}",
+    "Add port '{name}'": "Ajouter le port « {name} »",
+    "Change port '{name}'": "Modifier le port « {name} »",
+    "Remove port '{name}'": "Supprimer le port « {name} »",
+    "Change study settings": "Modifier les réglages de l'étude",
 }

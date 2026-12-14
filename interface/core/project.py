@@ -230,6 +230,17 @@ class ProjectData:
     study: StudyDef | None = None  # None until the study is set up
 
 
+@dataclass(frozen=True)
+class ProjectState:
+    """What the user edits in a project -- its mesh, ports and study -- at one
+    moment: `Project.state()` takes it, `Project.restore()` puts it back (the
+    undo and redo of the window). The name and dates are not part of it."""
+
+    mesh: MeshInfo | None
+    ports: tuple[AnyPort, ...]
+    study: StudyDef | None
+
+
 # ---------------------------------------------------------------------------
 # Filesystem handle
 # ---------------------------------------------------------------------------
@@ -534,6 +545,46 @@ class Project:
         except BaseException:
             self._data = previous
             raise
+
+    # -- undo / redo ---------------------------------------------------------
+
+    def state(self) -> ProjectState:
+        """The mesh, ports and study now (a copy: later changes do not alter it)."""
+        return ProjectState(mesh=copy.deepcopy(self._data.mesh), ports=tuple(self._data.ports),
+                            study=self._data.study)
+
+    def restore(self, state: ProjectState) -> bool:
+        """Make `state` the project's mesh, ports and study, and save.
+
+        A mesh of an earlier state is still in `meshes/` (an import never
+        deletes the previous file): it is read again, and a file changed since
+        is reported in `warnings`, as by `open()`. Returns True if the mesh
+        changed (then `surface_mesh` is the mesh read).
+
+        If the mesh cannot be read or the save fails, the project is as
+        before, in memory and on disk.
+        """
+        mesh_changed = state.mesh != self._data.mesh
+        surface_mesh, warnings = self._surface_mesh, self._warnings
+        if mesh_changed and state.mesh is None:
+            surface_mesh, warnings = None, []
+        elif mesh_changed:
+            mesh_file = _resolve_mesh_path(self._path, state.mesh.path)
+            try:
+                surface_mesh = load_msh(mesh_file)
+                warnings = _integrity_warnings(mesh_file, state.mesh)
+            except MeshImportError as exc:
+                raise ProjectError(f"The mesh {state.mesh.path} cannot be read: {exc}") from exc
+            except OSError as exc:
+                raise ProjectError(f"Error reading {state.mesh.path}: {exc}") from exc
+
+        def change(data: ProjectData) -> None:
+            data.mesh = copy.deepcopy(state.mesh)
+            data.ports = list(state.ports)
+            data.study = state.study
+        self._edit(change)
+        self._surface_mesh, self._warnings = surface_mesh, list(warnings)
+        return mesh_changed
 
     # -- persistence ---------------------------------------------------------
 

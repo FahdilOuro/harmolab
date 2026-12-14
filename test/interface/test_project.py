@@ -492,3 +492,60 @@ def test_import_recreates_deleted_meshes_dir(new_project, source_dir):
     (new_project.path / "meshes").rmdir()
     new_project.import_mesh(source_dir[0])
     assert mesh_files(new_project) == ["plate.msh"]
+
+
+# ---------------------------------------------------------------- state / restore (undo)
+
+def test_state_and_restore_ports_and_study(tmp_path):
+    from interface.core.project import PortDef, StudyDef
+
+    p = Project.create(tmp_path / "p", "P")
+    empty = p.state()
+    p.add_port(PortDef("a", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    p.set_study(StudyDef(75e6))
+    full = p.state()
+    assert full != empty and full.ports == (p.port("a"),) and full.study == StudyDef(75e6)
+    assert p.restore(empty) is False                      # the mesh did not change
+    assert p.ports == [] and p.study is None
+    assert Project.open(p.path).state() == empty          # saved at once
+    p.restore(full)
+    assert Project.open(p.path).state() == full
+
+
+def test_restore_reads_the_previous_mesh_again(tmp_path, meshes):
+    p = Project.create(tmp_path / "p", "P")
+    no_mesh = p.state()
+    p.import_mesh(meshes[0])
+    first = p.state()
+    first_triangles = p.surface_mesh.n_triangles
+    p.import_mesh(meshes[1])                              # the first file stays in meshes/
+    assert p.surface_mesh.n_triangles != first_triangles
+    assert p.restore(first) is True
+    assert p.surface_mesh.n_triangles == first_triangles
+    assert p.surface_mesh.source == p.mesh_file and p.warnings == []
+    assert Project.open(p.path).state() == first
+    assert p.restore(no_mesh) is True
+    assert p.surface_mesh is None and p.mesh_file is None
+
+
+def test_restore_reports_a_mesh_changed_outside(tmp_path, meshes):
+    p = Project.create(tmp_path / "p", "P")
+    p.import_mesh(meshes[0])
+    first = p.state()
+    p.import_mesh(meshes[1])
+    shutil.copyfile(meshes[1], p.path / first.mesh.path)  # changed by hand since
+    p.restore(first)
+    assert p.warnings and "changed" in p.warnings[0]
+
+
+def test_failed_restore_changes_nothing(tmp_path, meshes):
+    p = Project.create(tmp_path / "p", "P")
+    p.import_mesh(meshes[0])
+    first = p.state()
+    p.import_mesh(meshes[1])
+    second, text = p.state(), p.project_file.read_text(encoding="utf-8")
+    (p.path / first.mesh.path).unlink()                   # deleted by hand
+    with pytest.raises(ProjectError, match="does not exist"):
+        p.restore(first)
+    assert p.state() == second and p.project_file.read_text(encoding="utf-8") == text
+

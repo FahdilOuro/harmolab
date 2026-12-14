@@ -26,7 +26,8 @@ GUI = Path(__file__).resolve().parents[2] / "interface" / "gui"
 
 def literal_texts() -> set[str]:
     """Every text given as a literal to tr(), and to the window's _action,
-    _menu and _add_dock helpers (which call tr themselves)."""
+    _menu, _add_dock and _record helpers (which call tr themselves; _record
+    when the undo / redo text is shown)."""
     texts = set()
     for path in GUI.glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -34,7 +35,7 @@ def literal_texts() -> set[str]:
                 continue
             if getattr(node.func, "id", None) == "tr":
                 index = 0
-            elif getattr(node.func, "attr", None) in ("_action", "_add_dock"):
+            elif getattr(node.func, "attr", None) in ("_action", "_add_dock", "_record"):
                 index = 0
             elif getattr(node.func, "attr", None) == "_menu":
                 index = 1
@@ -109,9 +110,9 @@ def test_window_switches_language_and_back(app, tmp_path):
     window = MainWindow()
     try:
         titles = lambda: [a.text() for a in window.menuBar().actions()]  # noqa: E731
-        assert titles() == ["&File", "&Simulation", "&View"]
+        assert titles() == ["&File", "&Edit", "&Simulation", "&View"]
         window.set_language("fr")
-        assert titles() == ["&Fichier", "&Simulation", "&Affichage"]
+        assert titles() == ["&Fichier", "É&dition", "&Simulation", "&Affichage"]
         assert window.act_add_port.text() == "&Ajouter un port…"
         assert window.dock_properties.windowTitle() == "Propriétés"
         assert window.tree_items["Studies"].text(0) == "Études"
@@ -119,7 +120,7 @@ def test_window_switches_language_and_back(app, tmp_path):
         assert QSettings().value(i18n.SETTINGS_KEY) == "fr"
         assert window.console.toPlainText().splitlines()[-1].endswith("Langue : Français.")
         window.set_language("en")
-        assert titles() == ["&File", "&Simulation", "&View"]
+        assert titles() == ["&File", "&Edit", "&Simulation", "&View"]
         assert window.dock_properties.windowTitle() == "Properties"
     finally:
         window.close()

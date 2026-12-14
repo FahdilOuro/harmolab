@@ -264,6 +264,99 @@ def test_delete_key_removes_the_selected_port(window, monkeypatch):
     assert asked == []
 
 
+def test_undo_redo_of_ports_and_study(window, monkeypatch):
+    """Each change is one step back (Ctrl+Z) and forward (Ctrl+Y), saved at
+    once; the Edit menu names the change; nothing to undo once a new project
+    is opened."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from interface.core import Project
+
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    assert window.undo_stack.count() == 1                 # the import of the mesh
+    assert window.act_undo.text() == "&Undo Import mesh strip.msh"
+    assert not window.act_redo.isEnabled() and window.act_redo.text() == "&Redo"
+
+    port = PortDef("feed", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    monkeypatch.setattr(PortDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(PortDialog, "port", lambda self: port)
+    assert window.add_port_dialog()
+    assert window.act_undo.text() == "&Undo Add port 'feed'"
+    window._after_model_change(select=("port", "feed"))
+    assert window.remove_port("feed")
+    assert window.project.ports == []
+    assert window.act_undo.text() == "&Undo Remove port 'feed'"
+
+    window.act_undo.trigger()                             # the port is back, saved
+    assert window.project.ports == [port]
+    assert Project.open(window.project.path).ports == [port]
+    assert window._selected_port_name() == "feed"
+    assert window.act_redo.text() == "&Redo Remove port 'feed'"
+    assert "Undone: Remove port 'feed'." in window.console.toPlainText()
+    window.act_undo.trigger()                             # before the port was added
+    assert window.project.ports == []
+    window.act_redo.trigger()
+    window.act_redo.trigger()
+    assert window.project.ports == [] and not window.act_redo.isEnabled()
+
+    # A dialog accepted without a change is not a step.
+    count = window.undo_stack.count()
+    monkeypatch.setattr(StudyDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(StudyDialog, "study", lambda self: StudyDef(75e6, 50.0))
+    assert window.study_dialog()
+    assert window.undo_stack.count() == count + 1
+    assert window.study_dialog()
+    assert window.undo_stack.count() == count + 1
+
+    window.set_language("fr")
+    try:
+        assert window.act_undo.text() == "&Annuler : Modifier les réglages de l'étude"
+    finally:
+        window.set_language("en")
+
+    # Back to the import: no mesh, no port, no study.
+    while window.act_undo.isEnabled():
+        window.act_undo.trigger()
+    assert window.mesh is None and window.project.state() == window.project.state().__class__(
+        None, (), None)
+    window.act_redo.trigger()                             # the mesh is read again
+    assert window.mesh is not None and window.mesh.n_triangles > 0
+
+    assert window.open_project(window.project.path)
+    assert window.undo_stack.count() == 0 and not window.act_undo.isEnabled()
+
+
+def test_undo_is_disabled_during_a_run(window, monkeypatch):
+    window.project.add_port(PortDef("feed", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    monkeypatch.setattr(type(window), "running", property(lambda self: True))
+    window._update_actions()
+    assert window.undo_stack.canUndo() and not window.act_undo.isEnabled()
+
+
+def test_failed_undo_keeps_the_project_and_drops_the_history(window, app, monkeypatch, tmp_path):
+    from interface.gui import main_window
+
+    errors = []
+    monkeypatch.setattr(window, "_report_error", lambda title, error: errors.append(title))
+    other = tmp_path / "other.msh"
+    other.write_bytes(window.project.mesh_file.read_bytes())
+    assert window.import_mesh(other)              # the same file: reused, nothing to undo
+    window.project.add_port(PortDef("feed", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    before = window.project.state()
+    window._record("Add port '{name}'", before, name="x")  # nothing changed: no step
+    count = window.undo_stack.count()
+    window.project.mesh_file.unlink()                     # the mesh of every state is gone
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(main_window.Project, "restore",
+                  lambda self, state: (_ for _ in ()).throw(main_window.ProjectError("gone")))
+        window.act_undo.trigger()
+    app.processEvents()
+    assert errors == ["Undo failed"]
+    assert window.undo_stack.count() == 0 and count >= 1
+    assert window.project.state() == before
+
+
 def test_study_dialog(app):
     dialog = StudyDialog(None, study=StudyDef(75e6, 75.0), longest_edge=0.1)
     assert dialog.study() == StudyDef(75e6, 75.0)
