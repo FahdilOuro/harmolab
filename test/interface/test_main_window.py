@@ -235,6 +235,35 @@ def test_gap_port_in_the_window(window):
     np.testing.assert_allclose(lines.bounds, [-0.01, 0.01, -0.005, 0.005, 0.0, 0.0], atol=1e-12)
 
 
+def test_delete_key_removes_the_selected_port(window, monkeypatch):
+    """Del on the tree removes the selected port, after the confirmation."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+
+    assert window.act_remove_port.shortcut() == QKeySequence(QKeySequence.StandardKey.Delete)
+    asked = []
+    answer = QMessageBox.StandardButton.No
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *args, **kwargs: asked.append(args[2]) or answer)
+    window.project.add_port(PortDef("feed", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    window._after_model_change(select=("port", "feed"))
+    window.show()
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)          # shortcuts go to the active window
+    window.tree.setFocus()
+    QTest.keyClick(window.tree, Qt.Key.Key_Delete)      # "No": the port stays
+    assert asked == ["Remove the port 'feed'?"]
+    assert [p.name for p in window.project.ports] == ["feed"]
+    answer = QMessageBox.StandardButton.Yes
+    QTest.keyClick(window.tree, Qt.Key.Key_Delete)
+    assert window.project.ports == []
+    asked.clear()
+    QTest.keyClick(window.tree, Qt.Key.Key_Delete)      # nothing selected: nothing asked
+    assert asked == []
+
+
 def test_study_dialog(app):
     dialog = StudyDialog(None, study=StudyDef(75e6, 75.0), longest_edge=0.1)
     assert dialog.study() == StudyDef(75e6, 75.0)

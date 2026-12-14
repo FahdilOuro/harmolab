@@ -335,7 +335,10 @@ class MainWindow(QMainWindow):
         sim_menu = self._menu(bar, "&Simulation")
         self.act_add_port = self._action("&Add port…", self.add_port_dialog, QKeySequence("Ctrl+P"))
         self.act_edit_port = self._action("&Edit port…", self._on_edit_selected_port)
-        self.act_remove_port = self._action("&Remove port", self._on_remove_selected_port)
+        # Del: the port selected in the tree (after a confirmation). A text field
+        # with the focus keeps the key for itself (Qt's shortcut override).
+        self.act_remove_port = self._action("&Remove port", self._on_remove_selected_port,
+                                            QKeySequence.StandardKey.Delete)
         self.act_study = self._action("&Study settings…", self.study_dialog, QKeySequence("Ctrl+F"))
         self.act_run = self._action("&Run", self.run_simulation, QKeySequence("F5"))
         self.act_stop = self._action("S&top", self.stop_simulation, QKeySequence("Shift+F5"))

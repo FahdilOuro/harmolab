@@ -74,7 +74,9 @@ after an installation). The main window then takes its place, maximized and alre
 
    The dialog shows at once the mesh edges the solver will feed (highlighted in the 3-D view);
    OK stays disabled while the port finds no edge, with the solver's reason. The geometry must
-   provide such edges: for a strip, a line across it at the feed.
+   provide such edges: for a strip, a line across it at the feed. A port selected in the tree
+   is changed by a double click and removed by *Simulation > Remove port* or the Del key
+   (after a confirmation).
 3. *Simulation > Study settings…*: the frequency and Z0 (for S11). The dialog compares the
    longest mesh edge with λ (rule of thumb: shorter than λ/10).
 4. *Simulation > Run* (F5). The solver runs in another process: its messages appear in the
