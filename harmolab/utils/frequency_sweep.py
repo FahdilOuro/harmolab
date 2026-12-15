@@ -71,7 +71,7 @@ def frequency_sweep(path, freq_start, freq_stop, ports, voltages, n_points=41,
                     compute_radiation_intensity=False,
                     load_lumped_elements=False, LoadPoint=None, LoadValue=None, LoadDir=None,
                     lossy_conductor=False, conductivity_conductor=None,
-                    use_gpu=None, Z0=50, show=False):
+                    use_gpu=None, Z0=50, show=False, block_size=None, progress=None):
     """
     Performs a frequency sweep and calculates multi-port parameters (Zin, Snn, Power).
 
@@ -117,19 +117,39 @@ def frequency_sweep(path, freq_start, freq_stop, ports, voltages, n_points=41,
                   one. True/False force GPU/CPU (True raises if no GPU is
                   available). See harmolab.utils.impedance.compute_backend.
         Z0 : float, reference impedance for S-parameter calculation (default 50 Ohm).
+        block_size : int or None. Z(f) is assembled for at most `block_size`
+                  frequencies at a time: memory block_size * E^2 * 16 bytes
+                  instead of n_points * E^2 * 16, at the price of redoing
+                  the frequency-independent precompute once per block.
+                  None (default): one block, the whole sweep.
+        progress : callable or None. Called as progress(done, total, message):
+                  `done` of the `total` frequencies are solved; `message`
+                  says what starts now (the assembly of a block, a solved
+                  frequency). For a progress bar; None: not called.
         (Other parameters same as radiation_algorithm)
 
     Raises:
         ValueError: if freq_start/freq_stop/n_points are invalid (see
-            generate_freq_points), or if lossy_conductor=True without
-            conductivity_conductor.
+            generate_freq_points), if block_size is not a positive integer,
+            or if lossy_conductor=True without conductivity_conductor.
 
     Returns:
-        None (Saves data to path.mat_freq_sweep)
+        dict: the data also saved to path.mat_freq_sweep ('frequencies',
+        'port_names', 'impedances' (n_points, n_ports), 's11_db',
+        'gap_currents', 'feed_powers', 'current_vectors', ...).
     """
     # Fail fast on bad inputs, before any mesh generation/assembly work.
     frequencies = generate_freq_points(freq_start, freq_stop, n_points)
     nPoints = len(frequencies)
+    if block_size is not None and (
+            not isinstance(block_size, (int, np.integer)) or isinstance(block_size, bool)
+            or block_size < 1):
+        raise ValueError(f"block_size must be a positive integer or None, got {block_size!r}.")
+    block = nPoints if block_size is None else min(int(block_size), nPoints)
+
+    def report(done, message):
+        if progress is not None:
+            progress(done, nPoints, message)
 
     if lossy_conductor and conductivity_conductor is None:
         raise ValueError("conductivity_conductor must be provided when lossy_conductor=True.")
@@ -138,12 +158,11 @@ def frequency_sweep(path, freq_start, freq_stop, ports, voltages, n_points=41,
     ports, voltages = check_ports_and_voltages(ports, voltages)
 
     if load_lumped_elements:
-        _frequency_sweep_per_point_fallback(
+        return _frequency_sweep_per_point_fallback(
             path, frequencies, ports, voltages,
             compute_radiation_intensity, load_lumped_elements,
-            LoadPoint, LoadValue, LoadDir, Z0, show,
+            LoadPoint, LoadValue, LoadDir, Z0, show, report,
         )
-        return
 
     # 1. Ports: names and locations
     num_ports = len(ports)
@@ -187,19 +206,6 @@ def frequency_sweep(path, freq_start, freq_stop, ports, voltages, n_points=41,
     #    (conductivity_conductor was already validated above, before mesh gen)
     Gram_rwg = rwg_gram_matrix(edges, triangles, points) if lossy_conductor else None
 
-    # 5. Assemble Z(f) for every sweep frequency in a single batched pass,
-    #    reusing all triangle-pair geometry across the whole sweep instead of
-    #    recomputing it from scratch at each frequency, on whichever compute
-    #    backend this machine actually has (GPU if usable, CPU otherwise --
-    #    see harmolab.utils.impedance.compute_backend).
-    print(f"Assembling Z(f) for {nPoints} frequencies ({E}x{E} edges) on "
-          f"{describe_backend()} -- geometry reused across the whole sweep...")
-    t0 = time.time()
-    omega_arr, mu, epsilon, light_speed_c, eta, Z_all = calculate_z_matrice_sweep(
-        points, triangles, edges, frequencies, use_gpu=use_gpu)
-    dt = time.time() - t0
-    print(f"Z(f) assembly done in {dt:.1f} s ({dt/nPoints:.3f} s/frequency amortised)\n")
-
     # Initialize storage lists
     all_s11_db           = []
     all_impedances       = []
@@ -208,53 +214,41 @@ def frequency_sweep(path, freq_start, freq_stop, ports, voltages, n_points=41,
     all_feed_powers      = []
     all_efficiency_total = []
     last_port_results     = None
+    omega_arr = 2.0 * np.pi * frequencies
+    Z = None
 
-    # 6. Cheap per-frequency loop: only Zs(f) (if lossy), the linear solve,
-    #    and the port-metric formulas are repeated per point.
-    for idx, freq in enumerate(frequencies):
-        Z = Z_all[idx]
+    # 5. Assemble Z(f) block by block (one block by default), reusing all
+    #    triangle-pair geometry across the frequencies of a block instead of
+    #    recomputing it from scratch at each frequency, on whichever compute
+    #    backend this machine actually has (GPU if usable, CPU otherwise --
+    #    see harmolab.utils.impedance.compute_backend).
+    n_blocks = -(-nPoints // block)
+    for first in range(0, nPoints, block):
+        block_freqs = frequencies[first:first + block]
+        where = "" if n_blocks == 1 else f" (block {first // block + 1}/{n_blocks})"
+        print(f"Assembling Z(f) for {len(block_freqs)} frequencies{where} ({E}x{E} edges) on "
+              f"{describe_backend()} -- geometry reused across the block...")
+        report(first, f"Assembling Z(f) for {len(block_freqs)} frequencies{where}")
+        t0 = time.time()
+        _, mu, epsilon, light_speed_c, eta, Z_block = calculate_z_matrice_sweep(
+            points, triangles, edges, block_freqs, use_gpu=use_gpu)
+        dt = time.time() - t0
+        print(f"Z(f) assembly done in {dt:.1f} s ({dt/len(block_freqs):.3f} s/frequency "
+              f"amortised)\n")
 
-        if lossy_conductor:
-            impedance_zs = calculate_normal_surface_impedance(freq, conductivity_conductor)
-            Z_solve = Z + impedance_zs * Gram_rwg
-        else:
-            Z_solve = Z
-
-        current_vec = np.linalg.solve(Z_solve, voltage)
-        results = port_results(placed_ports, edges, current_vec, voltages)
-        last_port_results = results
-
-        gap_Z_arr = np.array([res.impedance for res in results])
-        gap_I_arr = np.array([res.current for res in results])
-        gap_P_arr = np.array([res.power for res in results])
-
-        s11 = (gap_Z_arr - Z0) / (gap_Z_arr + Z0)
-        s11_db = 20 * np.log10(np.abs(s11))
-
-        efficiency_total = np.nan
-        if compute_radiation_intensity:
-            # This feature reads path.mat_impedance/path.mat_current from disk
-            # (harmolab.efield), so those files must reflect THIS frequency --
-            # pay the per-frequency disk write only when actually requested.
-            gap_V_arr = np.array([res.voltage for res in results])
-            DataManager_rwg3.save_data(path, freq, omega_arr[idx], mu, epsilon,
-                                        light_speed_c, eta, Z)
-            DataManager_rwg4.save_data_for_radiation(
-                path, freq, omega_arr[idx], mu, epsilon, light_speed_c, eta,
-                voltage, current_vec, gap_I_arr, gap_V_arr, gap_Z_arr, gap_P_arr)
-            print("Calculating radiation intensity distribution over sphere surface...")
-            radiation_intensity_distribution_over_sphere_surface(path, show=False)
-            efficiency_total = load_gain_power_data(path.mat_gain_power)[-1]
-
-        all_s11_db.append(s11_db)
-        all_impedances.append(gap_Z_arr)
-        all_gap_currents.append(gap_I_arr)
-        all_feed_powers.append(gap_P_arr)
-        all_current_vectors.append(current_vec)
-        all_efficiency_total.append(efficiency_total)
-
-        port_s11_str = " | ".join([f"P{i}: {s11_db[i]:.2f}dB" for i in range(len(s11_db))])
-        print(f"Step {idx+1}/{nPoints} | {freq/1e6:7.2f} MHz | {port_s11_str}")
+        # 6. Cheap per-frequency loop: only Zs(f) (if lossy), the linear
+        #    solve, and the port-metric formulas are repeated per point.
+        for offset, Z in enumerate(Z_block):
+            idx = first + offset
+            freq = frequencies[idx]
+            last_port_results = _solve_one_frequency(
+                path, idx, freq, Z, omega_arr[idx], mu, epsilon, light_speed_c, eta,
+                lossy_conductor, conductivity_conductor, Gram_rwg, voltage, placed_ports,
+                edges, voltages, Z0, compute_radiation_intensity,
+                all_s11_db, all_impedances, all_gap_currents, all_feed_powers,
+                all_current_vectors, all_efficiency_total, nPoints)
+            report(idx + 1, f"{freq / 1e6:.6g} MHz solved")
+        del Z_block
 
     # 7. Persist the last frequency's impedance/current to disk, if not
     #    already done above (some downstream tools expect path.mat_impedance
@@ -265,7 +259,7 @@ def frequency_sweep(path, freq_start, freq_stop, ports, voltages, n_points=41,
         gap_I_last = np.array([res.current for res in last_port_results])
         gap_P_last = np.array([res.power for res in last_port_results])
         DataManager_rwg3.save_data(path, frequencies[-1], omega_arr[-1], mu, epsilon,
-                                    light_speed_c, eta, Z_all[-1])
+                                    light_speed_c, eta, Z)
         DataManager_rwg4.save_data_for_radiation(
             path, frequencies[-1], omega_arr[-1], mu, epsilon, light_speed_c, eta,
             voltage, all_current_vectors[-1], gap_I_last, gap_V_last, gap_Z_last, gap_P_last)
@@ -286,11 +280,63 @@ def frequency_sweep(path, freq_start, freq_stop, ports, voltages, n_points=41,
 
     savemat(path.mat_freq_sweep, data_to_save)
     print(f"\nSweep complete. Results for {num_ports} ports saved to: {path.mat_freq_sweep}")
+    return data_to_save
+
+
+def _solve_one_frequency(path, idx, freq, Z, omega, mu, epsilon, light_speed_c, eta,
+                         lossy_conductor, conductivity_conductor, Gram_rwg, voltage,
+                         placed_ports, edges, voltages, Z0, compute_radiation_intensity,
+                         all_s11_db, all_impedances, all_gap_currents, all_feed_powers,
+                         all_current_vectors, all_efficiency_total, nPoints):
+    """One point of frequency_sweep: only Zs(f) (if lossy), the linear solve
+    and the port-metric formulas. Appends the port quantities to the lists
+    and returns the port results."""
+    if lossy_conductor:
+        impedance_zs = calculate_normal_surface_impedance(freq, conductivity_conductor)
+        Z_solve = Z + impedance_zs * Gram_rwg
+    else:
+        Z_solve = Z
+
+    current_vec = np.linalg.solve(Z_solve, voltage)
+    results = port_results(placed_ports, edges, current_vec, voltages)
+
+    gap_Z_arr = np.array([res.impedance for res in results])
+    gap_I_arr = np.array([res.current for res in results])
+    gap_P_arr = np.array([res.power for res in results])
+
+    s11 = (gap_Z_arr - Z0) / (gap_Z_arr + Z0)
+    s11_db = 20 * np.log10(np.abs(s11))
+
+    efficiency_total = np.nan
+    if compute_radiation_intensity:
+        # This feature reads path.mat_impedance/path.mat_current from disk
+        # (harmolab.efield), so those files must reflect THIS frequency --
+        # pay the per-frequency disk write only when actually requested.
+        gap_V_arr = np.array([res.voltage for res in results])
+        DataManager_rwg3.save_data(path, freq, omega, mu, epsilon, light_speed_c, eta, Z)
+        DataManager_rwg4.save_data_for_radiation(
+            path, freq, omega, mu, epsilon, light_speed_c, eta,
+            voltage, current_vec, gap_I_arr, gap_V_arr, gap_Z_arr, gap_P_arr)
+        print("Calculating radiation intensity distribution over sphere surface...")
+        radiation_intensity_distribution_over_sphere_surface(path, show=False)
+        efficiency_total = load_gain_power_data(path.mat_gain_power)[-1]
+
+    all_s11_db.append(s11_db)
+    all_impedances.append(gap_Z_arr)
+    all_gap_currents.append(gap_I_arr)
+    all_feed_powers.append(gap_P_arr)
+    all_current_vectors.append(current_vec)
+    all_efficiency_total.append(efficiency_total)
+
+    port_s11_str = " | ".join([f"P{i}: {s11_db[i]:.2f}dB" for i in range(len(s11_db))])
+    print(f"Step {idx+1}/{nPoints} | {freq/1e6:7.2f} MHz | {port_s11_str}")
+    return results
 
 
 def _frequency_sweep_per_point_fallback(path, frequencies, ports, voltages,
                                         compute_radiation_intensity, load_lumped_elements,
-                                        LoadPoint, LoadValue, LoadDir, Z0, show):
+                                        LoadPoint, LoadValue, LoadDir, Z0, show,
+                                        report=lambda done, message: None):
     """
     Original per-frequency sweep: calls radiation_algorithm() once per point,
     which redoes mesh/RWG preprocessing and the full Z(f) assembly from
@@ -318,6 +364,7 @@ def _frequency_sweep_per_point_fallback(path, frequencies, ports, voltages,
     print("="*75 + "\n")
 
     for idx, freq in enumerate(frequencies):
+        report(idx, f"{freq / 1e6:.6g} MHz: assembling and solving")
         result = radiation_algorithm(
             path, freq, ports, voltages,
             show=show,
@@ -350,6 +397,7 @@ def _frequency_sweep_per_point_fallback(path, frequencies, ports, voltages,
 
         port_s11_str = " | ".join([f"P{i}: {s11_db[i]:.2f}dB" for i in range(len(s11_db))])
         print(f"Step {idx+1}/{nPoints} | {freq/1e6:7.2f} MHz | {port_s11_str}")
+        report(idx + 1, f"{freq / 1e6:.6g} MHz solved")
 
     data_to_save = {
         'frequencies': np.array(frequencies),
@@ -366,6 +414,7 @@ def _frequency_sweep_per_point_fallback(path, frequencies, ports, voltages,
 
     savemat(path.mat_freq_sweep, data_to_save)
     print(f"\nSweep complete. Results for {num_ports} ports saved to: {path.mat_freq_sweep}")
+    return data_to_save
 
 def load_freq_sweep_data(filepath):
     data = loadmat(filepath)

@@ -90,6 +90,12 @@ def test_frequency_sweep_rejects_invalid_input_before_mesh_generation(monkeypatc
         frequency_sweep(fake_path, 60e6, 90e6, [FEED_POINT], VOLTAGES, n_points=4)
 
 
+@pytest.mark.parametrize("block_size", [0, -1, 2.0, True, "4"])
+def test_frequency_sweep_rejects_a_bad_block_size(block_size):
+    with pytest.raises(ValueError, match="block_size"):
+        frequency_sweep(object(), 60e6, 90e6, PORTS, VOLTAGES, n_points=4, block_size=block_size)
+
+
 def test_frequency_sweep_rejects_lossy_without_conductivity():
     fake_path = object()
     with pytest.raises(ValueError, match="conductivity_conductor"):
@@ -243,3 +249,26 @@ def test_fast_sweep_writes_expected_mat_schema(strip_path):
                 's11_db', 'gap_currents', 'feed_powers', 'current_vectors',
                 'efficiencies_total']:
         assert key in data, f"missing expected key '{key}' in mat_freq_sweep output"
+
+
+@pytest.mark.parametrize("block_size", [1, 3, 10])
+def test_sweep_in_blocks_matches_one_block_and_reports_progress(strip_path, block_size):
+    """Z(f) assembled a few frequencies at a time gives the same sweep; the
+    progress callback sees every frequency once, in order, ending at total."""
+    one_block = frequency_sweep(strip_path, FREQ_START, FREQ_STOP, PORTS, VOLTAGES,
+                                n_points=N_POINTS, show=False)
+    events = []
+    blocks = frequency_sweep(strip_path, FREQ_START, FREQ_STOP, PORTS, VOLTAGES,
+                             n_points=N_POINTS, show=False, block_size=block_size,
+                             progress=lambda done, total, message: events.append(
+                                 (done, total, message)))
+    np.testing.assert_allclose(blocks["impedances"], one_block["impedances"], rtol=1e-12)
+    np.testing.assert_allclose(blocks["frequencies"], one_block["frequencies"], rtol=0)
+
+    assert all(total == N_POINTS for _, total, _ in events)
+    done = [d for d, _, _ in events]
+    assert done == sorted(done) and done[-1] == N_POINTS
+    solved = [d for d, _, message in events if message.endswith("solved")]
+    assert solved == list(range(1, N_POINTS + 1))
+    assembling = [m for _, _, m in events if m.startswith("Assembling")]
+    assert len(assembling) == -(-N_POINTS // min(block_size, N_POINTS))
