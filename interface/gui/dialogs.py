@@ -19,11 +19,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from interface.core import CutPortDef, GapPortDef, PortDef, StudyDef
+from interface.core import CutPortDef, GapPortDef, PortDef, StudyDef, SweepStudyDef
 from interface.core.project import (
     PORT_TYPE_DELTA_GAP_CUT, PORT_TYPE_DELTA_GAP_EDGE, PORT_TYPE_ENHANCED_GAP,
+    STUDY_TYPE_RADIATION, STUDY_TYPE_SWEEP, SWEEP_MAX_POINTS, SWEEP_MIN_POINTS,
 )
-from interface.core.units import format_length, format_number, from_metres, to_metres
+from interface.core.units import (
+    format_frequency, format_length, format_number, from_metres, to_metres,
+)
 from interface.gui.i18n import tr
 
 # Directions offered in the port dialog: label -> unit vector. The labels are
@@ -340,50 +343,107 @@ def placement_warnings(placement) -> list[str]:
     return [f"⚠ {message}" for message in placement.warnings]
 
 
+# Study types of the dialog: value -> English label (shown through tr).
+STUDY_TYPES = {
+    STUDY_TYPE_RADIATION: "Radiation at one frequency",
+    STUDY_TYPE_SWEEP: "Frequency sweep",
+}
+
+
 class StudyDialog(QDialog):
-    """Frequency and reference impedance of the radiation study.
+    """The study: radiation at one frequency, or a frequency sweep (start,
+    stop, number of frequencies), and the reference impedance of S11.
 
     `longest_edge` (m), if given, is used to show how the mesh compares with
-    the wavelength: the usual rule for RWG meshes is edges shorter than λ/10.
+    the wavelength at the highest frequency: the usual rule for RWG meshes is
+    edges shorter than λ/10.
     """
 
     SPEED_OF_LIGHT = 299_792_458.0  # m/s, only for the λ shown in the dialog
 
-    def __init__(self, parent, *, study: StudyDef | None = None,
-                 longest_edge: float | None = None, length_unit: str = "mm"):
+    def __init__(self, parent, *, study=None, longest_edge: float | None = None,
+                 length_unit: str = "mm"):
         super().__init__(parent)
-        self.setWindowTitle(tr("Study — radiation at one frequency"))
+        self.setWindowTitle(tr("Study"))
         self._longest_edge = longest_edge
         self._unit = length_unit
 
-        frequency_mhz = (study.frequency if study else 1e9) / 1e6
-        self.frequency_box = _spin(1e-6, 1e7, 6, frequency_mhz, "MHz")
-        self.z0_box = _spin(1e-3, 1e6, 3, study.reference_impedance if study else 50.0, "Ω")
+        sweep = study if isinstance(study, SweepStudyDef) else None
+        single = study if isinstance(study, StudyDef) else None
+        # Each page starts from the other's values when it has none of its own.
+        frequency = single.frequency if single else (
+            0.5 * (sweep.start + sweep.stop) if sweep else 1e9)
+        start, stop = (sweep.start, sweep.stop) if sweep else (0.8 * frequency, 1.2 * frequency)
+        self.type_combo = QComboBox()
+        for value, text in STUDY_TYPES.items():
+            self.type_combo.addItem(tr(text), value)
+        self.type_combo.setCurrentIndex(self.type_combo.findData(
+            STUDY_TYPE_SWEEP if sweep else STUDY_TYPE_RADIATION))
+        self.frequency_box = _spin(1e-6, 1e7, 6, frequency / 1e6, "MHz")
+        self.start_box = _spin(1e-6, 1e7, 6, start / 1e6, "MHz")
+        self.stop_box = _spin(1e-6, 1e7, 6, stop / 1e6, "MHz")
+        self.points_box = QSpinBox()
+        self.points_box.setRange(SWEEP_MIN_POINTS, SWEEP_MAX_POINTS)
+        self.points_box.setValue(sweep.points if sweep else 101)
+        self.points_box.setAlignment(Qt.AlignmentFlag.AlignRight)
+        reference = study.reference_impedance if study is not None else 50.0
+        self.z0_box = _spin(1e-3, 1e6, 3, reference, "Ω")
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         self.hint.setMinimumWidth(380)
 
-        form = QFormLayout()
-        form.addRow(tr("Frequency"), self.frequency_box)
-        form.addRow(tr("Reference impedance Z0 (for S11)"), self.z0_box)
-        buttons = _ok_cancel()
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
+        self.form = QFormLayout()
+        self.form.addRow(tr("Type"), self.type_combo)
+        self.form.addRow(tr("Frequency"), self.frequency_box)
+        self.form.addRow(tr("Start frequency"), self.start_box)
+        self.form.addRow(tr("Stop frequency"), self.stop_box)
+        self.form.addRow(tr("Frequencies"), self.points_box)
+        self.form.addRow(tr("Reference impedance Z0 (for S11)"), self.z0_box)
+        self.buttons = _ok_cancel()
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
+        layout.addLayout(self.form)
         layout.addWidget(self.hint)
-        layout.addWidget(buttons)
-        self.frequency_box.valueChanged.connect(self._update_hint)
-        self._update_hint()
+        layout.addWidget(self.buttons)
+        for box in (self.frequency_box, self.start_box, self.stop_box):
+            box.valueChanged.connect(self._update)
+        self.points_box.valueChanged.connect(self._update)
+        self.type_combo.currentIndexChanged.connect(self._update)
+        self._update()
 
-    def study(self) -> StudyDef:
-        return StudyDef(frequency=self.frequency_box.value() * 1e6,
-                        reference_impedance=self.z0_box.value())
+    @property
+    def is_sweep(self) -> bool:
+        return self.type_combo.currentData() == STUDY_TYPE_SWEEP
 
-    def _update_hint(self, *_):
-        wavelength = self.SPEED_OF_LIGHT / (self.frequency_box.value() * 1e6)
+    def study(self):
+        """The StudyDef or SweepStudyDef the fields give."""
+        z0 = self.z0_box.value()
+        if self.is_sweep:
+            return SweepStudyDef(start=self.start_box.value() * 1e6,
+                                 stop=self.stop_box.value() * 1e6,
+                                 points=self.points_box.value(), reference_impedance=z0)
+        return StudyDef(frequency=self.frequency_box.value() * 1e6, reference_impedance=z0)
+
+    def _update(self, *_):
+        sweep = self.is_sweep
+        self.form.setRowVisible(self.frequency_box, not sweep)
+        for box in (self.start_box, self.stop_box, self.points_box):
+            self.form.setRowVisible(box, sweep)
+        ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if sweep and self.stop_box.value() <= self.start_box.value():
+            ok.setEnabled(False)
+            self.hint.setText(tr("The stop frequency must be above the start frequency."))
+            return
+        ok.setEnabled(True)
+        highest = (self.stop_box.value() if sweep else self.frequency_box.value()) * 1e6
+        wavelength = self.SPEED_OF_LIGHT / highest
         text = f"λ = {format_length(wavelength, 'm' if wavelength >= 1 else self._unit)}"
+        if sweep:
+            step = (self.stop_box.value() - self.start_box.value()) / (self.points_box.value() - 1)
+            text = tr("Step {step}; at the stop frequency, ").format(
+                step=format_frequency(step * 1e6)) + text
         if self._longest_edge:
             ratio = wavelength / self._longest_edge
             text += tr("; longest mesh edge = λ/{ratio}").format(ratio=format_number(ratio, 3))

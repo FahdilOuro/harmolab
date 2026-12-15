@@ -13,8 +13,15 @@ A run is a folder `runs/<id>/` of the project (format in interface/README.md, "R
     surface_current.npy  |J| per triangle (A/m), in the order of the mesh triangles
     far_field.npz        far field F_theta, F_phi on a theta-phi grid and on the
                          principal cuts (harmolab.efield.far_field.FarFieldPattern)
-    mesh*.mat            intermediate files of radiation_algorithm (mesh, RWG
-                         data, impedance matrix, currents)
+    sweep.npz            a frequency sweep: the frequencies and Z_in of every port
+                         (instead of the two files above)
+    mesh*.mat            intermediate files of radiation_algorithm or
+                         frequency_sweep (mesh, RWG data, impedance matrix, currents)
+
+While it runs, execute_run reports its progress as lines of the form
+`PROGRESS_PREFIX {"done": 3, "total": 41, "unit": "frequency", "text": ...}`
+on its standard output (not in solver.log): the window turns them into its
+progress bar (parse_progress) and does not show them in the console.
 
 The window runs the solver in another process (`python -m
 interface.core.run_worker <run folder>`, see run_worker.py), so that it stays
@@ -44,11 +51,11 @@ from typing import Any
 
 import numpy as np
 
-from interface.core.mesh_model import SurfaceMesh
+from interface.core.mesh_model import SurfaceMesh, load_msh
 from interface.core.units import format_frequency
 from interface.core.project import (
-    PORT_TYPE_DELTA_GAP_CUT, PORT_TYPE_ENHANCED_GAP, PROJECT_FILENAME, RUNS_DIR, AnyPort,
-    Project, port_to_dict, study_to_dict,
+    PORT_TYPE_DELTA_GAP_CUT, PORT_TYPE_ENHANCED_GAP, PROJECT_FILENAME, RUNS_DIR,
+    STUDY_TYPE_SWEEP, AnyPort, Project, port_to_dict, study_to_dict,
 )
 
 # Version of the run.json format (independent of the project format).
@@ -57,6 +64,15 @@ RUN_FILENAME = "run.json"
 LOG_FILENAME = "solver.log"
 CURRENT_FILENAME = "surface_current.npy"
 FAR_FIELD_FILENAME = "far_field.npz"
+SWEEP_FILENAME = "sweep.npz"
+# Most memory (bytes) the impedance matrices of one block of a frequency sweep
+# may take: frequency_sweep assembles Z(f) for block_size frequencies at a time
+# (block_size * E^2 * 16 bytes), see sweep_block_size.
+SWEEP_BLOCK_BYTES = 1 << 30
+# A sweep is assembled in at least this many blocks (fewer if it has fewer frequencies).
+SWEEP_MIN_BLOCKS = 10
+# Start of the progress lines a run prints (see the module docstring).
+PROGRESS_PREFIX = "@@harmolab-progress "
 # Base name of the solver's intermediate files in the run folder (mesh.mat,
 # mesh_mesh1.mat, ...). radiation_algorithm also uses it as a plot title.
 SOLVER_FILES_NAME = "mesh"
@@ -77,6 +93,60 @@ class SimulationError(Exception):
 
 class PortPlacementError(SimulationError):
     """A port finds no edge of the mesh (the message says what to change)."""
+
+
+# ---------------------------------------------------------------------------
+# Progress of a run
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Progress:
+    """Where a run is: `done` of `total` units ("step" or "frequency") are
+    finished, and `text` says what is being computed now."""
+
+    done: int
+    total: int
+    unit: str
+    text: str
+
+    @property
+    def fraction(self) -> float:
+        return min(max(self.done / self.total, 0.0), 1.0) if self.total > 0 else 0.0
+
+
+def progress_line(progress: Progress) -> str:
+    """The line execute_run prints for `progress` (without the newline)."""
+    return PROGRESS_PREFIX + json.dumps(
+        {"done": progress.done, "total": progress.total, "unit": progress.unit,
+         "text": progress.text}, ensure_ascii=False)
+
+
+def parse_progress(line: str) -> Progress | None:
+    """The Progress of a progress line, or None for any other line."""
+    if not line.startswith(PROGRESS_PREFIX):
+        return None
+    try:
+        raw = json.loads(line[len(PROGRESS_PREFIX):])
+        return Progress(done=int(raw["done"]), total=int(raw["total"]), unit=str(raw["unit"]),
+                        text=str(raw["text"]))
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def sweep_block_size(n_unknowns: int, points: int, budget: int = SWEEP_BLOCK_BYTES,
+                     min_blocks: int = SWEEP_MIN_BLOCKS) -> int:
+    """How many frequencies frequency_sweep assembles at a time: as many as
+    fit in `budget` bytes of impedance matrices (E^2 complex numbers each),
+    and no more than 1/min_blocks of the sweep, so that the progress bar
+    moves during the assembly; at least one.
+
+    Each block redoes the frequency-independent precompute of Z(f): measured
+    about 2 s per block (E = 107, CPU and GPU), against 3.6 s per frequency
+    on CPU and 0.3 s on GPU."""
+    per_frequency = 16 * max(int(n_unknowns), 1) ** 2
+    by_memory = max(budget // per_frequency, 1)
+    by_progress = -(-int(points) // max(int(min_blocks), 1))
+    return int(max(min(by_memory, by_progress, points), 1))
 
 
 # ---------------------------------------------------------------------------
@@ -289,10 +359,29 @@ class Run:
     ports: tuple[PortOutcome, ...]
     duration_s: float | None
     far_field: dict | None = None   # radiated_power, max_directivity, theta/phi_max_deg
+    sweep: dict | None = None       # a frequency sweep: start, stop, points, ports (summary)
 
     @property
     def id(self) -> str:
         return self.path.name
+
+    @property
+    def is_sweep(self) -> bool:
+        """True for a run of a frequency-sweep study."""
+        study = self.inputs.get("study") if isinstance(self.inputs, dict) else None
+        return isinstance(study, dict) and study.get("type") == STUDY_TYPE_SWEEP
+
+    def sweep_data(self) -> "SweepData":
+        """The frequencies and port impedances of a sweep (sweep.npz)."""
+        file = self.path / SWEEP_FILENAME
+        try:
+            with np.load(file, allow_pickle=False) as data:
+                return SweepData(frequencies=np.array(data["frequencies"], dtype=float),
+                                 port_names=tuple(str(n) for n in data["port_names"]),
+                                 impedances=np.array(data["impedances"], dtype=complex),
+                                 reference_impedance=float(data["reference_impedance"]))
+        except (OSError, ValueError, KeyError) as error:
+            raise SimulationError(f"Cannot read {file}: {error}") from error
 
     def matches(self, project: Project) -> bool:
         """True if the run was computed from the current mesh, ports and study."""
@@ -323,6 +412,66 @@ class Run:
             return FarFieldPattern.load(file)
         except (OSError, ValueError, KeyError) as error:
             raise SimulationError(f"Cannot read {file}: {error}") from error
+
+
+@dataclass(frozen=True)
+class SweepData:
+    """The result of a frequency sweep: Z_in of every port at every frequency."""
+
+    frequencies: np.ndarray     # (n,) Hz
+    port_names: tuple[str, ...]
+    impedances: np.ndarray      # (n, ports) Ohm, Z_in (active impedance with several ports)
+    reference_impedance: float  # Ohm, Z0 of S11
+
+    def __post_init__(self):
+        n = self.frequencies.shape
+        if self.frequencies.ndim != 1 or self.impedances.shape != n + (len(self.port_names),):
+            raise ValueError("sweep data: one impedance per frequency and per port expected")
+
+    def port_index(self, name: str) -> int:
+        return self.port_names.index(name)
+
+    def s11(self) -> np.ndarray:
+        """(n, ports) reflection coefficients (Z_in - Z0) / (Z_in + Z0)."""
+        z, z0 = self.impedances, self.reference_impedance
+        with np.errstate(invalid="ignore", divide="ignore"):
+            s = (z - z0) / (z + z0)
+        return np.where(np.isfinite(z), s, 1.0 + 0j)
+
+    def s11_db(self) -> np.ndarray:
+        with np.errstate(divide="ignore"):
+            return 20 * np.log10(np.abs(self.s11()))
+
+    def bands_below(self, port: int, level_db: float = -10.0) -> list[tuple[float, float]]:
+        """The frequency intervals where |S11| of `port` is below `level_db`,
+        their ends found by linear interpolation of |S11| (dB) between two
+        frequencies of the sweep. A band that touches an end of the sweep ends
+        there (it may extend beyond)."""
+        f, y = self.frequencies, self.s11_db()[:, port]
+        below = y < level_db
+        bands, start = [], None
+        for k in range(len(f)):
+            if below[k] and start is None:
+                start = f[0] if k == 0 else _crossing(f[k - 1], f[k], y[k - 1], y[k], level_db)
+            if not below[k] and start is not None:
+                bands.append((start, _crossing(f[k - 1], f[k], y[k - 1], y[k], level_db)))
+                start = None
+        if start is not None:
+            bands.append((start, f[-1]))
+        return bands
+
+    def minimum(self, port: int) -> tuple[float, float]:
+        """(frequency, |S11| in dB) where |S11| of `port` is lowest on the sweep."""
+        y = self.s11_db()[:, port]
+        k = int(np.nanargmin(y))
+        return float(self.frequencies[k]), float(y[k])
+
+
+def _crossing(f0, f1, y0, y1, level):
+    """The frequency between f0 and f1 where the line through (f0, y0), (f1, y1) is at `level`."""
+    if not (math.isfinite(y0) and math.isfinite(y1)) or y1 == y0:
+        return float(f1)
+    return float(f0 + (level - y0) * (f1 - f0) / (y1 - y0))
 
 
 def run_inputs(project: Project) -> dict:
@@ -375,20 +524,27 @@ def prepare_run(project: Project) -> Path:
     return run_dir
 
 
-def execute_run(run_dir: Path | str) -> Run:
+def execute_run(run_dir: Path | str, progress=None) -> Run:
     """Run the solver on the inputs of `run_dir` and record the outcome.
 
     Everything the solver prints goes to the console and to solver.log. On
     success run.json gets status "completed" and the results; on failure,
     status "failed" and the message, and the exception is raised again.
+    `progress(Progress)` is called as the run advances; by default its
+    progress lines are printed on the standard output (not in solver.log).
     """
     run_dir = Path(run_dir).resolve()
     record = _read_run_json(run_dir)
     started = time.perf_counter()
+    if progress is None:
+        stdout = sys.stdout
+
+        def progress(state: Progress) -> None:
+            print(progress_line(state), file=stdout, flush=True)
     try:
         with _tee_output(run_dir / LOG_FILENAME):
             record["solver"] = solver_info()
-            results = _solve(run_dir, record["inputs"])
+            results = _solve(run_dir, record["inputs"], progress)
     except BaseException as error:
         record.update(status=FAILED, finished=_now_iso(),
                       duration_s=round(time.perf_counter() - started, 3),
@@ -402,8 +558,8 @@ def execute_run(run_dir: Path | str) -> Run:
     return load_run(run_dir)
 
 
-def _solve(run_dir: Path, inputs: dict) -> dict:
-    """One call to radiation_algorithm with the files of the run folder."""
+def _solve(run_dir: Path, inputs: dict, progress) -> dict:
+    """One call to radiation_algorithm (or frequency_sweep) with the files of the run folder."""
     from harmolab.src.radiation_algorithm.radiation_algorithm import radiation_algorithm
     from interface.core.project import _parse_ports, _parse_study
 
@@ -419,10 +575,16 @@ def _solve(run_dir: Path, inputs: dict) -> dict:
     study = _parse_study(inputs["study"])
 
     path = solver_paths(run_dir, mesh_file)
+    if study.type == STUDY_TYPE_SWEEP:
+        return _solve_sweep(run_dir, path, mesh, mesh_file, ports, study, progress)
+
+    steps = 3
     print(f"HarmoLab run {run_dir.name}: {study.type} at {format_frequency(study.frequency)}, "
           f"{len(ports)} port(s), mesh {mesh['path']}")
+    progress(Progress(0, steps, "step", "MoM solution: mesh, impedance matrix, currents"))
     result = radiation_algorithm(path, study.frequency, [port_spec(p) for p in ports],
                                  [p.voltage for p in ports], show=False)
+    progress(Progress(1, steps, "step", "Far field"))
 
     density = np.asarray(result.surface_current_density, dtype=float).reshape(-1)
     np.save(run_dir / CURRENT_FILENAME, density, allow_pickle=False)
@@ -432,6 +594,7 @@ def _solve(run_dir: Path, inputs: dict) -> dict:
     pattern = far_field_pattern(path)
     pattern.save(run_dir / FAR_FIELD_FILENAME)
     d_max, theta_max, phi_max = pattern.max_directivity()
+    progress(Progress(2, steps, "step", "Saving the results"))
     p_in = sum(float(r.power) for r in result.ports)
     print(f"Far field: P_rad = {pattern.radiated_power:.6e} W (P_in = {p_in:.6e} W), "
           f"D_max = {10 * math.log10(d_max):.2f} dBi at theta = {math.degrees(theta_max):.0f} deg, "
@@ -463,6 +626,51 @@ def _solve(run_dir: Path, inputs: dict) -> dict:
     }
 
 
+def _solve_sweep(run_dir, path, mesh, mesh_file, ports, study, progress) -> dict:
+    """One call to frequency_sweep, Z(f) assembled in blocks that fit in
+    SWEEP_BLOCK_BYTES; Z_in of every port saved in sweep.npz."""
+    from harmolab.utils.frequency_sweep import frequency_sweep
+
+    surface = load_msh(mesh_file)
+    n_unknowns = SolverMesh(surface).n_unknowns
+    block = sweep_block_size(n_unknowns, study.points)
+    print(f"HarmoLab run {run_dir.name}: frequency sweep from {format_frequency(study.start)} "
+          f"to {format_frequency(study.stop)}, {study.points} frequencies, {len(ports)} port(s), "
+          f"mesh {mesh['path']}, {n_unknowns} unknowns, Z(f) assembled {block} "
+          f"frequenc{'y' if block == 1 else 'ies'} at a time")
+    total = study.points
+    progress(Progress(0, total, "frequency", "Preparing the mesh"))
+    data = frequency_sweep(
+        path, study.start, study.stop, [port_spec(p) for p in ports], [p.voltage for p in ports],
+        n_points=study.points, Z0=study.reference_impedance, show=False, block_size=block,
+        progress=lambda done, _total, text: progress(Progress(done, total, "frequency", text)))
+
+    sweep = SweepData(frequencies=np.asarray(data["frequencies"], dtype=float).reshape(-1),
+                      port_names=tuple(p.name for p in ports),
+                      impedances=np.asarray(data["impedances"], dtype=complex).reshape(
+                          total, len(ports)),
+                      reference_impedance=float(study.reference_impedance))
+    np.savez(run_dir / SWEEP_FILENAME, frequencies=sweep.frequencies,
+             port_names=np.array(sweep.port_names), impedances=sweep.impedances,
+             reference_impedance=sweep.reference_impedance)
+    outcomes = []
+    for k, name in enumerate(sweep.port_names):
+        f_min, s_min = sweep.minimum(k)
+        outcomes.append({
+            "name": name,
+            "min_s11_db": _float_to_json(s_min),
+            "frequency_of_min_s11": f_min,
+            "bands_below_10_db": [[lo, hi] for lo, hi in sweep.bands_below(k, -10.0)],
+        })
+        print(f"Port '{name}': min |S11| = {s_min:.2f} dB at {format_frequency(f_min)}")
+    return {
+        "n_unknowns": int(n_unknowns),
+        "n_triangles": int(surface.n_triangles),
+        "sweep": {"start": float(study.start), "stop": float(study.stop),
+                  "points": int(study.points), "block_size": int(block), "ports": outcomes},
+    }
+
+
 def solver_paths(run_dir: Path, mesh_file: Path) -> SimpleNamespace:
     """The `path` namespace radiation_algorithm takes (as setup_save_file_paths
     gives), with every file in the run folder. Only the mesh is read from
@@ -477,6 +685,7 @@ def solver_paths(run_dir: Path, mesh_file: Path) -> SimpleNamespace:
         mat_mesh2=file("_mesh2"),
         mat_impedance=file("_impedance"),
         mat_current=file("_current"),
+        mat_freq_sweep=file("_freq_sweep"),
     )
 
 
@@ -526,6 +735,7 @@ def load_run(run_dir: Path | str) -> Run:
             ports=ports,
             duration_s=raw.get("duration_s"),
             far_field=results.get("far_field"),
+            sweep=results.get("sweep"),
         )
     except (KeyError, TypeError, ValueError) as error:
         raise SimulationError(f"{run_dir / RUN_FILENAME} is damaged: {error!r}") from error

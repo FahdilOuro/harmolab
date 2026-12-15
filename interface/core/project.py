@@ -28,7 +28,7 @@ from interface.core.mesh_model import MeshImportError, SurfaceMesh, load_msh
 
 # Current on-disk format version. Any change of the fields or of their meaning
 # means +1 (README, "Versioning").
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 
 # Name of the metadata file inside each project directory.
 PROJECT_FILENAME = "project.json"
@@ -61,8 +61,12 @@ _PORT_TYPES_OF_VERSION = {2: (PORT_TYPE_DELTA_GAP_EDGE,),
                               PORT_TYPE_ENHANCED_GAP)}
 # Version 4: the axis of an enhanced gap, "x", "y" or "z" (a direction since version 5).
 _V4_GAP_AXES = {"x": [1.0, 0.0, 0.0], "y": [0.0, 1.0, 0.0], "z": [0.0, 0.0, 1.0]}
-# Only study type: radiation at one frequency (radiation_algorithm).
+# Study types: radiation at one frequency (radiation_algorithm), and a
+# frequency sweep of the radiation problem (frequency_sweep, since version 6).
 STUDY_TYPE_RADIATION = "radiation"
+STUDY_TYPE_SWEEP = "frequency_sweep"
+# Number of frequencies of a sweep: at least the two ends.
+SWEEP_MIN_POINTS, SWEEP_MAX_POINTS = 2, 10001
 
 # Keys of project.json, of its `mesh` object, of each port and of the study,
 # in the order they are written.
@@ -78,7 +82,11 @@ _PORT_KEYS = {
                              "amplitude", "phase_deg"),
 }
 _V4_GAP_KEYS = ("name", "type", "feed_point", "axis", "gap_width", "amplitude", "phase_deg")
-_STUDY_KEYS = ("type", "frequency", "reference_impedance")
+# The keys of the study depend on its type.
+_STUDY_KEYS = {
+    STUDY_TYPE_RADIATION: ("type", "frequency", "reference_impedance"),
+    STUDY_TYPE_SWEEP: ("type", "start", "stop", "points", "reference_impedance"),
+}
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 # ISO 8601, to the second, with an explicit UTC offset: 2026-11-17T14:32:11+01:00
@@ -211,6 +219,36 @@ class StudyDef:
     reference_impedance: float = 50.0   # Ohm, > 0: Z0 of the reflection coefficient S11
     type: str = STUDY_TYPE_RADIATION
 
+    @property
+    def highest_frequency(self) -> float:
+        """The frequency whose wavelength the mesh must resolve."""
+        return self.frequency
+
+
+@dataclass(frozen=True)
+class SweepStudyDef:
+    """What to compute: the radiation problem at `points` frequencies evenly
+    spaced from `start` to `stop`, both included (harmolab.utils.frequency_sweep)."""
+
+    start: float                        # Hz, > 0
+    stop: float                         # Hz, > start
+    points: int                         # SWEEP_MIN_POINTS .. SWEEP_MAX_POINTS
+    reference_impedance: float = 50.0   # Ohm, > 0
+    type: str = STUDY_TYPE_SWEEP
+
+    @property
+    def highest_frequency(self) -> float:
+        return self.stop
+
+    def frequencies(self):
+        """The frequencies of the sweep (Hz), as frequency_sweep computes them."""
+        import numpy as np
+        return np.linspace(self.start, self.stop, self.points)
+
+
+# Any study of a project.
+AnyStudy = StudyDef | SweepStudyDef
+
 
 @dataclass
 class ProjectData:
@@ -227,7 +265,7 @@ class ProjectData:
     units: str     # always "SI"
     mesh: MeshInfo | None = None  # None until a mesh is imported
     ports: list[AnyPort] = dataclasses.field(default_factory=list)
-    study: StudyDef | None = None  # None until the study is set up
+    study: AnyStudy | None = None  # None until the study is set up
 
 
 @dataclass(frozen=True)
@@ -238,7 +276,7 @@ class ProjectState:
 
     mesh: MeshInfo | None
     ports: tuple[AnyPort, ...]
-    study: StudyDef | None
+    study: AnyStudy | None
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +367,7 @@ class Project:
         return list(self._data.ports)
 
     @property
-    def study(self) -> StudyDef | None:
+    def study(self) -> AnyStudy | None:
         """The study, or None if it has not been set up."""
         return self._data.study
 
@@ -520,7 +558,7 @@ class Project:
             data.ports = [p for p in data.ports if p.name != name]
         self._edit(change)
 
-    def set_study(self, study: StudyDef | None) -> None:
+    def set_study(self, study: AnyStudy | None) -> None:
         """Set (or, with None, remove) the study and save."""
         def change(data: ProjectData) -> None:
             data.study = study
@@ -730,21 +768,34 @@ def _parse_ports(raw: Any) -> list[AnyPort]:
     return ports
 
 
-def _parse_study(raw: Any) -> StudyDef | None:
-    """Check the `study` object (README, "Study") and convert it into a StudyDef."""
+def _parse_study(raw: Any) -> AnyStudy | None:
+    """Check the `study` object (README, "Study") and convert it into a
+    StudyDef or a SweepStudyDef."""
     if raw is None:
         return None
     if not isinstance(raw, dict):
         raise ProjectError(f"study must be an object or null, got {raw!r}")
-    _check_keys(raw, _STUDY_KEYS, "study")
-    if raw["type"] != STUDY_TYPE_RADIATION:
+    kind = raw.get("type")
+    if not isinstance(kind, str) or kind not in _STUDY_KEYS:
         raise ProjectError(
-            f"study.type must be {STUDY_TYPE_RADIATION!r} in format version {FORMAT_VERSION}, "
-            f"got {raw['type']!r}")
-    return StudyDef(frequency=_positive(raw["frequency"], "study.frequency"),
-                    reference_impedance=_positive(raw["reference_impedance"],
-                                                  "study.reference_impedance"),
-                    type=raw["type"])
+            f"study.type must be one of {', '.join(map(repr, _STUDY_KEYS))} in format "
+            f"version {FORMAT_VERSION}, got {kind!r}")
+    _check_keys(raw, _STUDY_KEYS[kind], "study")
+    z0 = _positive(raw["reference_impedance"], "study.reference_impedance")
+    if kind == STUDY_TYPE_RADIATION:
+        return StudyDef(frequency=_positive(raw["frequency"], "study.frequency"),
+                        reference_impedance=z0, type=kind)
+    start = _positive(raw["start"], "study.start")
+    stop = _positive(raw["stop"], "study.stop")
+    if stop <= start:
+        raise ProjectError(f"study.stop must be greater than study.start, got "
+                           f"start = {start!r}, stop = {stop!r}")
+    points = raw["points"]
+    if not _is_int(points) or not SWEEP_MIN_POINTS <= points <= SWEEP_MAX_POINTS:
+        raise ProjectError(f"study.points must be an integer from {SWEEP_MIN_POINTS} to "
+                           f"{SWEEP_MAX_POINTS}, got {points!r}")
+    return SweepStudyDef(start=start, stop=stop, points=points, reference_impedance=z0,
+                         type=kind)
 
 
 def _migrate_1_to_2(raw: dict) -> dict:
@@ -784,6 +835,16 @@ def _migrate_4_to_5(raw: dict) -> dict:
             converted.append(item)
         ports = converted
     return {**raw, "format_version": 5, "ports": ports}
+
+
+def _migrate_5_to_6(raw: dict) -> dict:
+    """Format 5 -> 6: version 6 adds the study type "frequency_sweep"; the
+    study of version 5 (always "radiation") is unchanged."""
+    study = raw["study"]
+    if isinstance(study, dict) and study.get("type") != STUDY_TYPE_RADIATION:
+        raise ProjectError(f"study.type {study.get('type')!r} is not part of format version 5 "
+                           f"(the file may be damaged)")
+    return {**raw, "format_version": 6}
 
 
 def _check_port_types(raw: Any, version: int) -> None:
@@ -858,6 +919,10 @@ def _parse_data(raw: Any) -> tuple[ProjectData, int | None]:
         _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=4)
         _check_port_types(raw["ports"], 4)
         raw = _migrate_4_to_5(raw)
+        version = 5
+    if version == 5:
+        _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=5)
+        raw = _migrate_5_to_6(raw)
     _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME)
     mesh_raw = raw["mesh"]
     if mesh_raw is not None and not isinstance(mesh_raw, dict):
@@ -1042,10 +1107,18 @@ def port_to_dict(port: AnyPort) -> dict[str, Any]:
     return entry
 
 
-def study_to_dict(study: StudyDef | None) -> dict[str, Any] | None:
+def study_to_dict(study: AnyStudy | None) -> dict[str, Any] | None:
     """The study as it is written in project.json (also used in the inputs of a run)."""
     if study is None:
         return None
+    if isinstance(study, SweepStudyDef):
+        return {
+            "type": study.type,
+            "start": float(study.start),
+            "stop": float(study.stop),
+            "points": int(study.points),
+            "reference_impedance": float(study.reference_impedance),
+        }
     return {
         "type": study.type,
         "frequency": float(study.frequency),

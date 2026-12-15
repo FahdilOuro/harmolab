@@ -88,6 +88,7 @@ class DrawContext:
     colour_bar: bool = True      # an exported image may leave it out
     factor: float = 1.0          # line widths and text sizes (exported images)
     scale: float = 1.0           # a length for glyphs (mesh_view.view_scale)
+    references: tuple = ()       # reference curves (interface.core.touchstone.ReferenceCurve)
 
 
 # ------------------------------------------------------------------ result views
@@ -905,9 +906,12 @@ def _signed_angle(angle_deg: float, cut: str) -> float:
     return angle
 
 
+# The results of a frequency sweep (|S11|, Z_in, Smith chart) build on ResultView.
+from interface.gui.sweep_results import SWEEP_VIEWS  # noqa: E402
+
 # Every kind of result, in the order of the tree.
 RESULT_VIEWS = {view.key: view for view in (SurfaceCurrentView(), FarField3DView(),
-                                            PolarCutsView())}
+                                            PolarCutsView(), *SWEEP_VIEWS)}
 
 
 def available_views(run) -> list[ResultView]:

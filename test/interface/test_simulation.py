@@ -17,12 +17,13 @@ import pytest
 pytest.importorskip("gmsh")
 
 from interface.core import (  # noqa: E402
-    CutPortDef, GapPortDef, PortDef, Project, StudyDef, load_msh,
+    CutPortDef, GapPortDef, PortDef, Project, StudyDef, SweepStudyDef, load_msh,
 )
 from interface.core.simulation import (  # noqa: E402
-    COMPLETED, FAILED, STOPPED, PortPlacementError, SimulationError, SolverMesh, check_ports,
-    latest_completed_run, list_runs, load_run, locate_port, mark_stopped, prepare_run,
-    reflection_coefficient, execute_run,
+    COMPLETED, FAILED, PROGRESS_PREFIX, STOPPED, PortPlacementError, Progress, SimulationError,
+    SolverMesh, SweepData, check_ports, latest_completed_run, list_runs, load_run, locate_port,
+    mark_stopped, parse_progress, prepare_run, progress_line, reflection_coefficient,
+    execute_run, sweep_block_size,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -246,6 +247,12 @@ def test_run_worker_process(project):
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Z_in" in done.stdout
     assert load_run(run_dir).status == COMPLETED
+    # The progress lines go to the window, not to solver.log.
+    states = [parse_progress(line) for line in done.stdout.splitlines()
+              if line.startswith(PROGRESS_PREFIX)]
+    assert [(p.done, p.total, p.unit) for p in states] == [(0, 3, "step"), (1, 3, "step"),
+                                                           (2, 3, "step")]
+    assert PROGRESS_PREFIX not in (run_dir / "solver.log").read_text(encoding="utf-8")
 
 
 def test_run_worker_arguments():
@@ -401,3 +408,117 @@ def test_run_with_a_gap_port_gives_what_a_notebook_gives(project, tmp_path):
     finally:
         os.chdir(cwd)
     assert run.ports[0].impedance == direct.ports[0].impedance
+
+
+# ---------------------------------------------------------------- progress
+
+def test_progress_line_round_trip():
+    state = Progress(3, 41, "frequency", "Assembling Z(f) — 75 MHz")
+    assert parse_progress(progress_line(state)) == state
+    assert state.fraction == pytest.approx(3 / 41)
+
+
+@pytest.mark.parametrize("line", ["Z_in = 73 Ohm", PROGRESS_PREFIX + "{not json",
+                                  PROGRESS_PREFIX + '{"done": 1}', ""])
+def test_other_lines_are_not_progress(line):
+    assert parse_progress(line) is None
+
+
+def test_single_frequency_run_reports_its_steps(project):
+    states = []
+    execute_run(prepare_run(project), progress=states.append)
+    assert [(p.done, p.total) for p in states] == [(0, 3), (1, 3), (2, 3)]
+
+
+@pytest.mark.parametrize("unknowns, points, expected", [
+    (39, 41, 5),               # small mesh: 10 blocks, for the progress bar
+    (39, 4, 1),
+    (2000, 101, 11),
+    (2000, 1001, 16),          # 64 MB per frequency in 1 GiB
+    (20000, 11, 1),            # 6.4 GB per frequency: one at a time
+])
+def test_sweep_block_size(unknowns, points, expected):
+    assert sweep_block_size(unknowns, points) == expected
+
+
+# ---------------------------------------------------------------- frequency sweep
+
+SWEEP = SweepStudyDef(60e6, 90e6, 4)
+
+
+def test_sweep_run_gives_what_frequency_sweep_gives(project, strip_msh, tmp_path):
+    """The run is one call to harmolab's frequency_sweep, as in a notebook."""
+    from harmolab.utils.file_path import setup_save_file_paths
+    from harmolab.utils.frequency_sweep import frequency_sweep
+    from harmolab.utils.ports import DeltaGapEdge
+
+    project.set_study(SWEEP)
+    states = []
+    run_dir = prepare_run(project)
+    run = execute_run(run_dir, progress=states.append)
+    assert run.status == COMPLETED and run.is_sweep and run.frequency is None
+    assert run.ports == () and run.n_unknowns == 39 and run.n_triangles == 40
+
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        path = setup_save_file_paths("strip")
+        shutil.copyfile(strip_msh, path.msh)
+        expected = frequency_sweep(path, 60e6, 90e6, [DeltaGapEdge("feed", (0, 0, 0), (0, 1, 0))],
+                                   [1.0], n_points=4, show=False)
+    finally:
+        os.chdir(cwd)
+    data = run.sweep_data()
+    np.testing.assert_array_equal(data.frequencies, [60e6, 70e6, 80e6, 90e6])
+    np.testing.assert_allclose(data.impedances, expected["impedances"].reshape(4, 1), rtol=1e-12)
+    np.testing.assert_allclose(data.s11_db(), expected["s11_db"].reshape(4, 1), rtol=1e-10)
+    assert data.port_names == ("feed",) and data.reference_impedance == 50.0
+
+    summary = run.sweep
+    assert (summary["start"], summary["stop"], summary["points"]) == (60e6, 90e6, 4)
+    f_min, s_min = data.minimum(0)
+    assert summary["ports"][0]["min_s11_db"] == pytest.approx(s_min)
+    assert summary["ports"][0]["frequency_of_min_s11"] == f_min
+
+    assert all(p.unit == "frequency" and p.total == 4 for p in states)
+    assert [p.done for p in states if p.text.endswith("solved")] == [1, 2, 3, 4]
+    assert (run_dir / "sweep.npz").is_file() and not (run_dir / "far_field.npz").exists()
+    # Nothing written outside the run folder.
+    assert sorted(p.name for p in project.path.iterdir()) == ["meshes", "project.json", "runs"]
+
+
+def test_sweep_with_two_ports_gives_the_active_impedances(project):
+    project.add_port(PortDef("P2", point=(0.0, 0.3, 0.0), direction=(0.0, 1.0, 0.0)))
+    project.set_study(SWEEP)
+    data = execute_run(prepare_run(project), progress=lambda _: None).sweep_data()
+    assert data.port_names == ("feed", "P2") and data.impedances.shape == (4, 2)
+
+
+def _sweep_data(s11_db):
+    """SweepData whose |S11| (dB) is `s11_db` (real Z_in > Z0), Z0 = 50."""
+    s11_db = np.asarray(s11_db, dtype=float)
+    gamma = 10 ** (s11_db / 20)
+    z = 50 * (1 + gamma) / (1 - gamma)
+    return SweepData(frequencies=np.arange(1.0, len(s11_db) + 1) * 1e6, port_names=("p",),
+                     impedances=z.reshape(-1, 1).astype(complex), reference_impedance=50.0)
+
+
+def test_bands_below_minus_10_db():
+    data = _sweep_data([-5, -15, -15, -5, -20, -5])
+    np.testing.assert_allclose(data.s11_db()[:, 0], [-5, -15, -15, -5, -20, -5])
+    # Ends interpolated linearly in dB between two frequencies (1 MHz apart).
+    np.testing.assert_allclose(data.bands_below(0), [(1.5e6, 3.5e6), (4e6 + 1e6 / 3,
+                                                                     5e6 + 2e6 / 3)])
+    f_min, s_min = data.minimum(0)
+    assert f_min == 5e6 and s_min == pytest.approx(-20)
+
+
+def test_band_touching_the_ends_of_the_sweep():
+    np.testing.assert_allclose(_sweep_data([-12, -11, -5]).bands_below(0), [(1e6, 2e6 + 1e6 / 6)])
+    np.testing.assert_allclose(_sweep_data([-5, -12, -12]).bands_below(0), [(1e6 + 5e6 / 7, 3e6)])
+    assert _sweep_data([-5, -6, -7]).bands_below(0) == []
+
+
+def test_sweep_data_must_match_its_ports():
+    with pytest.raises(ValueError):
+        SweepData(np.array([1.0, 2.0]), ("a", "b"), np.zeros((2, 1), complex), 50.0)

@@ -20,7 +20,7 @@ from PySide6.QtCore import QEventLoop  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox  # noqa: E402
 
 from interface.core import (  # noqa: E402
-    CutPortDef, GapPortDef, PortDef, ProjectError, StudyDef, load_msh,
+    CutPortDef, GapPortDef, PortDef, ProjectError, StudyDef, SweepStudyDef, load_msh,
 )
 from interface.core.simulation import (  # noqa: E402
     COMPLETED, STOPPED, PortPlacementError, SolverMesh, list_runs, load_run, locate_port,
@@ -861,3 +861,101 @@ def test_unexpected_error_shown_in_the_window(window, monkeypatch, capsys):
 
     sys.excepthook(KeyboardInterrupt, KeyboardInterrupt(), None)  # Ctrl+C: no dialog
     assert len(shown) == 1
+
+
+# ---------------------------------------------------------------- frequency sweep
+
+def test_study_dialog_sweep(app):
+    dialog = StudyDialog(None, study=StudyDef(75e6, 75.0), longest_edge=0.1)
+    assert not dialog.is_sweep and dialog.start_box.isHidden()
+    dialog.type_combo.setCurrentIndex(dialog.type_combo.findData("frequency_sweep"))
+    assert dialog.is_sweep and dialog.frequency_box.isHidden() and not dialog.points_box.isHidden()
+    # From the frequency of the single study: 60 to 90 MHz around 75.
+    assert dialog.study() == SweepStudyDef(60e6, 90e6, 101, 75.0)
+    assert dialog.hint.text().startswith("Step 300.0 kHz; at the stop frequency, λ = 3.33 m")
+    assert "λ/33.3" in dialog.hint.text()
+    dialog.stop_box.setValue(50.0)
+    assert not ok_button(dialog).isEnabled()
+    assert "above the start frequency" in dialog.hint.text()
+    dialog.stop_box.setValue(3000.0)    # λ = 0.1 m at the stop frequency: λ/1
+    assert ok_button(dialog).isEnabled() and "coarser than λ/10" in dialog.hint.text()
+
+
+def test_study_dialog_opens_on_a_sweep(app):
+    dialog = StudyDialog(None, study=SweepStudyDef(60e6, 90e6, 31))
+    assert dialog.is_sweep and dialog.study() == SweepStudyDef(60e6, 90e6, 31)
+    dialog.type_combo.setCurrentIndex(dialog.type_combo.findData("radiation"))
+    assert dialog.study() == StudyDef(75e6)              # the middle of the sweep
+
+
+def test_progress_bar_follows_the_run(window):
+    from interface.core.simulation import Progress, progress_line
+
+    window._show_progress(True)
+    assert window.progress_bar.isVisibleTo(window) and window.progress_bar.maximum() == 0
+    window._set_progress(Progress(0, 3, "step", "Far field"))
+    assert window.progress_bar.maximum() == 3 and window.progress_bar.value() == 0
+    assert window.progress_label.text() == "Far field"
+    assert window.progress_bar.format() == "step 1 / 3"
+    window._progress_started -= 10.0                     # 10 s for 4 frequencies of 41
+    window._set_progress(Progress(4, 41, "frequency", "70 MHz solved"))
+    assert window.progress_bar.format() == "4 / 41 frequencies"
+    assert window.progress_label.text().startswith("Solving Z I = V")
+    assert "about 1 min 32 s left" in window.progress_label.text()
+    # The console does not show the progress lines; the bar takes them.
+    window._process = type("P", (), {"readAllStandardOutput": lambda self: (
+        progress_line(Progress(5, 41, "frequency", "Assembling Z(f) for 5 frequencies"))
+        + "\nStep 6/41\n").encode()})()
+    window._on_run_output()
+    window._process = None
+    assert window.progress_bar.value() == 5
+    assert window._log_entries[-1][2] == "Step 6/41"
+    assert window.progress_label.text().startswith("Assembling the impedance matrices")
+    window._show_progress(False)
+    assert window.progress_bar.isHidden()
+
+
+def test_sweep_run_in_the_window(app, window, tmp_path):
+    window.project.add_port(FEED)
+    window.project.set_study(SweepStudyDef(60e6, 90e6, 4))
+    window._after_model_change(select=("study", None))
+    assert window.tree_items["Studies"].child(0).text(0) == "Frequency sweep 60.00 MHz – 90.00 MHz"
+    rows = properties(window)
+    assert rows["Type"] == "Frequency sweep" and rows["Frequencies"].startswith("4 (step 10.00 MHz")
+    assert window.run_simulation()
+    assert window.progress_bar.isVisibleTo(window)
+    wait_for_run(app, window)
+    assert window.progress_bar.isHidden()
+
+    run = window.run
+    assert run is not None and run.status == COMPLETED and run.is_sweep
+    run_item = window.tree_items["Results"].child(0)
+    assert [run_item.child(i).text(0) for i in range(run_item.childCount())] == [
+        "|S11| (dB)", "Input impedance Z_in", "Smith chart"]
+    assert window.shown_result == "s11"
+    assert window.central.currentWidget() is window.canvas
+    assert any(m.startswith("Port 'feed': minimum |S11| = ") for _, _, m in window._log_entries)
+    assert not any(m.startswith("@@harmolab-progress") for _, _, m in window._log_entries)
+    assert properties(window)["Minimum of |S11|"].endswith("MHz")
+    for key in ("input_impedance", "smith"):
+        assert window.show_result(key)
+
+    # Touchstone export, then the file read back as a reference curve.
+    assert window.act_export_touchstone.isEnabled()
+    file = tmp_path / "sweep.s1p"
+    assert window.export_touchstone(file)
+    assert file.read_text(encoding="utf-8").count("\n") == 4 + 3
+    window.show_result("s11")
+    assert window.import_reference(file)
+    assert [c.name for c in window.reference_curves] == ["sweep.s1p"]
+    assert window.act_clear_references.isEnabled()
+    assert "Reference sweep.s1p" in properties(window)
+    assert window.import_reference(file)                     # the same file once
+    assert len(window.reference_curves) == 1
+    bad = tmp_path / "bad.s1p"
+    bad.write_text("# Hz S RI R 50\n1 2\n", encoding="utf-8")
+    monkey_errors = []
+    window._report_error = lambda title, error: monkey_errors.append(str(error))
+    assert not window.import_reference(bad) and "not a multiple" in monkey_errors[0]
+    window.clear_references()
+    assert window.reference_curves == [] and not window.act_clear_references.isEnabled()

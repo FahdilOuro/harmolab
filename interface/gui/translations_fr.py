@@ -106,9 +106,6 @@ FRENCH = {
     "Removed port '{name}'.": "Port « {name} » supprimé.",
     "Port '{name}' finds no feed edge on this mesh: {reason}":
         "Le port « {name} » ne trouve aucune arête d'alimentation sur ce maillage : {reason}",
-    "Study: radiation at {frequency}, Z0 = {z0} Ω.": "Étude : rayonnement à {frequency}, Z0 = {z0} Ω.",
-    "Run {run}: radiation at {frequency}, {ports} port(s), {unknowns} unknowns …":
-        "Calcul {run} : rayonnement à {frequency}, {ports} port(s), {unknowns} inconnues …",
     "Running {run} … (Simulation > Stop to cancel)":
         "Calcul {run} en cours … (Simulation > Arrêter pour l'annuler)",
     "Stopping the run …": "Arrêt du calcul …",
@@ -291,7 +288,6 @@ FRENCH = {
         "✓ Arête d'alimentation n° {edge} : longueur {length}, milieu ({middle}) {unit}.",
 
     # --- Study dialog ----------------------------------------------------------------------
-    "Study — radiation at one frequency": "Étude — rayonnement à une fréquence",
     "Reference impedance Z0 (for S11)": "Impédance de référence Z0 (pour S11)",
     "; longest mesh edge = λ/{ratio}": " ; plus longue arête du maillage = λ/{ratio}",
     " — coarser than λ/10: the result may be inaccurate, refine the mesh.":
@@ -372,4 +368,78 @@ FRENCH = {
     "Save failed": "Échec de l'enregistrement",
     "Project saved: {path}": "Projet enregistré : {path}",
     "Project saved": "Projet enregistré",
+    # Frequency sweep (dialogs.py, main_window.py, sweep_results.py)
+    "Radiation at one frequency": "Rayonnement à une fréquence",
+    "Frequency sweep": "Balayage en fréquence",
+    "Start frequency": "Fréquence de début",
+    "Stop frequency": "Fréquence de fin",
+    "Frequencies": "Fréquences",
+    "The stop frequency must be above the start frequency.":
+        "La fréquence de fin doit être supérieure à la fréquence de début.",
+    "Step {step}; at the stop frequency, ": "Pas de {step} ; à la fréquence de fin, ",
+    "Study: {study}, Z0 = {z0} Ω.": "Étude : {study}, Z0 = {z0} Ω.",
+    "Run {run}: {study}, {ports} port(s), {unknowns} unknowns …":
+        "Calcul {run} : {study}, {ports} port(s), {unknowns} inconnues …",
+    "radiation at {frequency}": "rayonnement à {frequency}",
+    "frequency sweep from {start} to {stop} ({points} frequencies)":
+        "balayage en fréquence de {start} à {stop} ({points} fréquences)",
+    "Frequency sweep {start} – {stop}": "Balayage {start} – {stop}",
+    "{points} (step {step})": "{points} (pas de {step})",
+    "Wavelength λ at the stop frequency": "Longueur d'onde λ à la fréquence de fin",
+    "{start} to {stop} ({points} frequencies)": "{start} à {stop} ({points} fréquences)",
+    "{start} to {stop}, {points} frequencies": "{start} à {stop}, {points} fréquences",
+    "Port '{name}': minimum |S11| = {s11} dB at {frequency}; band below −10 dB: {band}":
+        "Port « {name} » : |S11| minimal = {s11} dB à {frequency} ; bande sous −10 dB : {band}",
+    "{low} to {high}": "{low} à {high}",
+    "none": "aucune",
+    "none on the sweep": "aucune sur le balayage",
+    "Minimum of |S11|": "Minimum de |S11|",
+    "{value} at {frequency}": "{value} à {frequency}",
+    "Band below {level}": "Bande sous {level}",
+    "{low} to {high} ({width}, {percent} %)": "{low} à {high} ({width}, {percent} %)",
+    "Reference {name}": "Référence {name}",
+    "minimum {value} at {frequency}": "minimum {value} à {frequency}",
+    "|S11| (dB)": "|S11| (dB)",
+    "Matching level": "Niveau d'adaptation",
+    "Band": "Bande",
+    "Points": "Points",
+    "Reference curves": "Courbes de référence",
+    "Frequency ({unit})": "Fréquence ({unit})",
+    "active impedances (every port fed)": "impédances actives (tous les ports alimentés)",
+    "Input impedance Z_in": "Impédance d'entrée Z_in",
+    "Impedance (Ω)": "Impédance (Ω)",
+    "Resonance (X = 0)": "Résonance (X = 0)",
+    "{frequency}, R = {r} Ω": "{frequency}, R = {r} Ω",
+    "Smith chart": "Abaque de Smith",
+    "Start": "Début",
+    "Stop": "Fin",
+    # Touchstone export, reference curves (main_window.py)
+    "Export &Touchstone (.s1p)…": "Exporter en &Touchstone (.s1p)…",
+    "Import &reference curve…": "Importer une courbe de &référence…",
+    "Remove the reference curves": "Retirer les courbes de référence",
+    "Export Touchstone": "Exporter en Touchstone",
+    "Port (with several ports, S11 is the active reflection coefficient):":
+        "Port (avec plusieurs ports, S11 est le coefficient de réflexion actif) :",
+    "Touchstone (*.s1p)": "Touchstone (*.s1p)",
+    "S11 written to {path}": "S11 écrit dans {path}",
+    "Import reference curve": "Importer une courbe de référence",
+    "Touchstone or CST export (*.s1p *.s2p *.s3p *.s4p *.txt *.dat *.csv);;All files (*)":
+        "Touchstone ou export CST (*.s1p *.s2p *.s3p *.s4p *.txt *.dat *.csv);;Tous les fichiers (*)",
+    "Reference curve not read": "Courbe de référence non lue",
+    "Reference curve {name}: {points} frequencies, {start} to {stop}{phase}.":
+        "Courbe de référence {name} : {points} fréquences, de {start} à {stop}{phase}.",
+    " (|S11| only: not on the Smith chart)": " (|S11| seul : absente de l'abaque de Smith)",
+    "Reference curves removed.": "Courbes de référence retirées.",
+    # Progress of a run (main_window.py)
+    "Starting the solver …": "Démarrage du solveur …",
+    "{done} / {total} frequencies": "{done} / {total} fréquences",
+    "step {step} / {total}": "étape {step} / {total}",
+    "about {time} left": "environ {time} restant",
+    "MoM solution: mesh, impedance matrix, currents":
+        "Résolution MoM : maillage, matrice impédance, courants",
+    "Far field": "Champ lointain",
+    "Saving the results": "Enregistrement des résultats",
+    "Preparing the mesh": "Préparation du maillage",
+    "Assembling the impedance matrices Z(f)": "Assemblage des matrices impédance Z(f)",
+    "Solving Z I = V": "Résolution de Z I = V",
 }

@@ -11,12 +11,16 @@ This folder holds the **front end** (user interface) of HarmoLab, run with
   images for papers, English or French.
 - Milestone 4: results in the project tree with a contextual tool bar (as CST), the far field:
   3-D pattern and polar cuts (directivity, gain, realized gain; components; main lobe).
+- Milestone 5: frequency sweep (project format 6): |S11| against frequency with the band below
+  a matching level, Z_in = R + jX with the resonances, the Smith chart; Touchstone export and
+  reference curves (CST, measurement) drawn over them; a progress bar for every run.
 
 The electromagnetic solver itself (MoM / RWG pipeline, characteristic modes, optimisation tools)
 lives in [`../harmolab/`](../harmolab/); the front end calls the solver and does not reimplement any of
 its physics. A port is placed by `harmolab.utils.ports.DeltaGapEdge` (one edge) or `DeltaGapCut`
 (every edge of a cut across the conductor) and a run is one call to
-`harmolab.src.radiation_algorithm.radiation_algorithm`, the function the notebooks use: the
+`harmolab.src.radiation_algorithm.radiation_algorithm` (one frequency) or of
+`harmolab.utils.frequency_sweep.frequency_sweep` (a sweep), the functions the notebooks use: the
 result is the one a notebook gives on the same mesh (checked by
 `test/interface/test_simulation.py`).
 
@@ -29,11 +33,13 @@ interface/
 │   ├── project.py       project.json: create, open, import a mesh, ports, study, save
 │   ├── simulation.py    port placement, runs (prepare, execute, read back)
 │   ├── run_worker.py    the process in which the window runs the solver
+│   ├── touchstone.py    S11 to a Touchstone file; reference curves (Touchstone, CST export)
 │   └── units.py         display units (lengths, frequencies, complex values)
 └── gui/             ← Qt (PySide6) and PyVista
     ├── main_window.py   tree, properties, console, 3-D view, menus, image export
     ├── dialogs.py       port, study and image-export dialogs
     ├── results.py       the results of a run (|J|, 3-D pattern, polar cuts): tree items, settings, drawing
+    ├── sweep_results.py the results of a sweep (|S11|, Z_in, Smith chart), their tooltips
     ├── mesh_view.py     meshes and port glyphs as PyVista objects; standard views; colour maps
     ├── i18n.py          languages: tr(), English (default) and French
     ├── translations_fr.py   the French texts
@@ -92,10 +98,15 @@ after an installation). The main window then takes its place, maximized and alre
    emptied when a project is opened or created. If a step cannot be restored (an earlier
    mesh deleted by hand), the project is left as it is, the error is shown and the history
    is emptied.
-3. *Simulation > Study settings…*: the frequency and Z0 (for S11). The dialog compares the
-   longest mesh edge with λ (rule of thumb: shorter than λ/10).
+3. *Simulation > Study settings…*: *Radiation at one frequency* (the frequency) or *Frequency
+   sweep* (start and stop frequencies, number of frequencies, both ends included), and Z0 (for
+   S11). The dialog compares the longest mesh edge with λ at the highest frequency (rule of
+   thumb: shorter than λ/10) and gives the step of a sweep.
 4. *Simulation > Run* (F5). The solver runs in another process: its messages appear in the
-   console, the window stays usable, and *Simulation > Stop* (Shift+F5) ends the run.
+   console, the window stays usable, and *Simulation > Stop* (Shift+F5) ends the run. The
+   right of the status bar shows its **progress**: what is computed now, a bar (the 3 steps of
+   a run at one frequency; the frequencies solved of a sweep, with the time left estimated from
+   the pace so far) and a stop button.
 5. The results are under *Results* in the tree, as in CST's navigation tree: *Results > Run
    <id>* gives Z_in, S11, P_in and the port current in *Properties* (the console also prints, per
    port, Z_in, S11 and P_in, then P_rad and the efficiency P_rad / P_in); under it, each result of
@@ -114,7 +125,30 @@ of result is a `ResultView` of `gui/results.py`: its label, its settings describ
 tool bar is built from them), its *Properties* rows and its drawing; a new result is one more
 class in `RESULT_VIEWS`.
 
-**Far field.** Every run also computes the far field of its currents
+**Frequency sweep.** A sweep is one call to `frequency_sweep`: Z(f) is assembled for a block
+of frequencies at a time, reusing the frequency-independent geometry within a block. A block
+holds as many frequencies as fit in 1 GiB of impedance matrices (16 N² bytes each) and at most
+a tenth of the sweep, so that the progress bar moves during the assembly; each block redoes the
+precompute (about 2 s for N = 107, CPU or GPU). Only the port quantities are kept (no |J|, no far
+field: a run at one frequency gives them). Its results:
+
+- *|S11| (dB)*: one curve per port, the minimum marked and labelled, the matching level
+  (−10 dB by default, a setting) and the band below it shaded; *Properties* gives the minimum
+  and each band (ends interpolated linearly in dB between two frequencies, width, fractional
+  bandwidth).
+- *Input impedance Z_in*: R_in and X_in on one axis (Ω), the resonances (X = 0, interpolated)
+  marked; *Properties* gives them with R there.
+- *Smith chart*: S11 normalised to Z0, the circle |S11| = matching level, a ring at the start
+  frequency and a square at the stop frequency.
+
+Pointing at a curve shows its values at the nearest frequency of the sweep. With several ports
+every port is fed at once: Z_in and S11 are the active values (the S matrix comes later).
+*File > Export Touchstone (.s1p)* writes S11 of a port (`# Hz S RI R <Z0>`); *File > Import
+reference curve* reads a Touchstone file (S11 of a `.sNp`; S, Z or Y; RI, MA or DB; version 1)
+or CST's ASCII export (frequency and `S1,1 [Magnitude / dB]`) and draws it dashed over the
+sweep, for the session (a curve without phase is not drawn on the Smith chart).
+
+**Far field.** Every run at one frequency also computes the far field of its currents
 (`harmolab/efield/far_field.py`: the radiation integral of the RWG currents, by a Dunavant rule
 of degree 5 on every triangle, taken at r → ∞, on a θ-φ grid of 2° and the three principal cuts
 at 0.5°), with the IEEE / CST angles (θ from +z, φ from +x towards +y). Runs made before
@@ -195,7 +229,7 @@ format does **not** prescribe them.
 
 ---
 
-## Schema — version 5
+## Schema — version 6
 
 A project with a mesh, one port and the study:
 
@@ -309,9 +343,25 @@ is imported, the same port is placed on the new mesh, or reported as having no f
 
 | Field | Type | Rule |
 |-------|------|------|
-| `type` | string | Only `"radiation"`: the transmitting problem at one frequency, every port driven by its source. |
+The keys depend on `type`, in this order:
+
+| `type` | Keys |
+|--------|------|
+| `"radiation"` | `type`, `frequency`, `reference_impedance` |
+| `"frequency_sweep"` | `type`, `start`, `stop`, `points`, `reference_impedance` |
+
+| Field | Type | Rule |
+|-------|------|------|
+| `type` | string | `"radiation"`: the transmitting problem at one frequency, every port driven by its source; `"frequency_sweep"`: the same problem at `points` frequencies evenly spaced from `start` to `stop`, both included (since version 6). |
 | `frequency` | number | In hertz, > 0. |
+| `start`, `stop` | number | In hertz, 0 < `start` < `stop`. |
+| `points` | integer | From 2 to 10001. |
 | `reference_impedance` | number | Z0 in ohms, > 0, for the reflection coefficient S11 = (Z_in − Z0)/(Z_in + Z0). |
+
+```json
+"study": {"type": "frequency_sweep", "start": 60000000.0, "stop": 90000000.0, "points": 31,
+          "reference_impedance": 50.0}
+```
 
 ### Units
 
@@ -420,8 +470,11 @@ runs/2026-12-01_14-39-47/
 ├── surface_current.npy  ← |J| per triangle (A/m), in the order of the mesh triangles
 ├── far_field.npz        ← far field F_θ, F_φ (V) on a θ-φ grid (2°) and on the three principal
 │                          cuts (0.5°): harmolab.efield.far_field.FarFieldPattern.load
+├── sweep.npz            ← a sweep, instead of the two files above: `frequencies` (Hz),
+│                          `port_names`, `impedances` (frequencies × ports, Ω), `reference_impedance`
 └── mesh.mat, mesh_mesh1.mat, mesh_mesh2.mat, mesh_impedance.mat, mesh_current.mat
-                         ← the solver's intermediate files (radiation_algorithm)
+                         ← the solver's intermediate files (radiation_algorithm; a sweep adds
+                           mesh_freq_sweep.mat and keeps Z and I of its last frequency)
 ```
 
 The impedance matrix file grows as N² (N = RWG unknowns): about 16 MB for N = 1000.
@@ -473,8 +526,12 @@ Runs are never deleted by the application.
 - `far_field`: P_rad (W, the integral of the radiation intensity over the sphere) and the
   maximum directivity (linear) with its direction on the 2° grid. Runs made before the far
   field was computed have neither this entry nor `far_field.npz`: their pattern is not offered.
+- A sweep has `"frequency": null`, no `ports` values and no `far_field`, but
+  `"sweep": {"start", "stop", "points", "block_size", "ports": [{"name", "min_s11_db",
+  "frequency_of_min_s11", "bands_below_10_db": [[low, high], …]}]}` (a summary: the curves are
+  in `sweep.npz`).
 - `run_format_version` changes, like `format_version`, with any change of the fields
-  (an added, optional entry such as `far_field` keeps it).
+  (an added, optional entry such as `far_field` or `sweep` keeps it).
 
 ### How the window runs the solver
 
@@ -482,6 +539,11 @@ Runs are never deleted by the application.
 `status: "running"`; the window then starts `python -m interface.core.run_worker <run folder>`
 (working directory: the run folder), which calls `execute_run`. The solver's output is read
 line by line into the console. Stopping kills that process and records `stopped`.
+
+The progress comes on the same output, one line at a time, not in `solver.log`:
+`@@harmolab-progress {"done": 4, "total": 31, "unit": "frequency", "text": "70 MHz solved"}`
+(`unit` `"step"` for the 3 steps of a run at one frequency). The window takes these lines for
+its progress bar (`parse_progress`) and shows the others in the console.
 
 ---
 
@@ -502,10 +564,11 @@ line by line into the console. Stopping kills that process and records `stopped`
 | 3 | Adds the port type `"delta_gap_cut"` (`p_start`, `p_end` instead of `point`). A version 2 file is read as it is (its ports are all `"delta_gap_edge"`; a `"delta_gap_cut"` in a version 2 file is refused). An application of version 2 refuses a version 3 file. |
 | 4 | Adds the port type `"enhanced_gap"` (`feed_point`, `axis`, `gap_width`, no `direction`). A version 3 file is read as it is (an `"enhanced_gap"` in a version 2 or 3 file is refused). An application of version 3 refuses a version 4 file. |
 | 5 | The enhanced gap takes a `direction` (any vector, as the other ports) instead of `axis`, and feeds the whole cross-section of the conductor connected to `feed_point` in the gap (a slab of width `gap_width`) instead of a cube of side `gap_width`. A version 4 file is converted: `"axis": "y"` becomes `"direction": [0.0, 1.0, 0.0]`; where the cube took the whole cross-section the gap is the same. An application of version 4 refuses a version 5 file. |
+| 6 | Adds the study type `"frequency_sweep"` (`start`, `stop`, `points`, `reference_impedance`). A version 5 file is read as it is (a `"frequency_sweep"` in a version 5 file is refused). An application of version 5 refuses a version 6 file. |
 
-## Not in version 5
+## Not in version 6
 
 - Lumped loads, lossy conductors: `type` values or fields of a later version.
-- Several studies, frequency sweeps, scattering (plane wave), characteristic modes,
-  far field and radiation patterns: later milestones, later versions.
+- Several studies, scattering (plane wave), characteristic modes, the S matrix of several
+  ports, field monitors in a sweep: later milestones, later versions.
 - Several meshes: `mesh` would become a list, which is a new format version.

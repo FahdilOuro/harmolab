@@ -9,6 +9,7 @@ import pytest
 from interface.core import project as project_module
 from interface.core.project import (
     FORMAT_VERSION, CutPortDef, GapPortDef, PortDef, Project, ProjectError, StudyDef,
+    SweepStudyDef,
 )
 
 FEED = PortDef("feed", point=(0.0, 0.0, 0.0), direction=(0.0, 1.0, 0.0))
@@ -134,7 +135,7 @@ def test_bad_ports_are_refused(tmp_path, ports, match):
     ("75 MHz", "study must be an object or null"),
     (study_entry(frequency=...), "study: missing.*frequency"),
     (study_entry(mode=1), "study: unknown field.*mode"),
-    (study_entry(type="scattering"), "study.type must be 'radiation'"),
+    (study_entry(type="scattering"), "study.type must be one of 'radiation', 'frequency_sweep'"),
     (study_entry(frequency=0), "study.frequency"),
     (study_entry(frequency=-1e6), "study.frequency"),
     (study_entry(reference_impedance=0), "study.reference_impedance"),
@@ -350,7 +351,7 @@ def test_gap_port_is_written_with_its_keys_in_order(tmp_path):
     p = Project.create(tmp_path / "p", "P")
     p.add_port(GAP)
     raw = json.loads((tmp_path / "p" / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == FORMAT_VERSION == 5
+    assert raw["format_version"] == FORMAT_VERSION == 6
     assert raw["ports"][0] == gap_entry()
     assert list(raw["ports"][0]) == ["name", "type", "feed_point", "direction", "gap_width",
                                      "amplitude", "phase_deg"]
@@ -382,16 +383,16 @@ def test_a_refused_gap_port_is_not_saved(tmp_path):
     assert p.ports == [] and Project.open(tmp_path / "p").ports == []
 
 
-def test_format_3_opens_as_format_5_without_writing(tmp_path):
+def test_format_3_opens_as_format_6_without_writing(tmp_path):
     write(tmp_path, project_dict(version=3, ports=[port_entry(), cut_entry()]))
     before = (tmp_path / "project.json").read_bytes()
     p = Project.open(tmp_path)
-    assert p.migrated_from == 3 and p.data.format_version == 5
+    assert p.migrated_from == 3 and p.data.format_version == 6
     assert p.ports == [FEED, CUT]
     assert (tmp_path / "project.json").read_bytes() == before
-    p.add_port(GAP)                                  # written in format 5 at the next change
+    p.add_port(GAP)                                  # written in format 6 at the next change
     raw = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == 5
+    assert raw["format_version"] == 6
 
 
 @pytest.mark.parametrize("axis, direction", [
@@ -400,12 +401,12 @@ def test_format_4_gap_axis_becomes_its_direction(tmp_path, axis, direction):
     write(tmp_path, project_dict(version=4, ports=[port_entry(), v4_gap_entry(axis=axis)]))
     before = (tmp_path / "project.json").read_bytes()
     p = Project.open(tmp_path)
-    assert p.migrated_from == 4 and p.data.format_version == 5
+    assert p.migrated_from == 4 and p.data.format_version == 6
     assert p.ports == [FEED, GapPortDef("gap", (0.0, 0.0, 0.0), direction, 0.01, 2.0, 45.0)]
     assert (tmp_path / "project.json").read_bytes() == before
-    p.add_port(CUT)                                  # written in format 5 at the next change
+    p.add_port(CUT)                                  # written in format 6 at the next change
     raw = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == 5
+    assert raw["format_version"] == 6
     assert raw["ports"][1] == gap_entry(direction=list(direction))
 
 
@@ -425,4 +426,83 @@ def test_bad_format_4_gap_ports_are_refused(tmp_path, entry, match):
 def test_older_format_with_a_gap_port_is_refused(tmp_path, version):
     write(tmp_path, project_dict(version=version, ports=[v4_gap_entry()]))
     with pytest.raises(ProjectError, match=f"'enhanced_gap' is not part of format version {version}"):
+        Project.open(tmp_path)
+
+
+
+# ---------------------------------------------------------------- frequency sweep (format 6)
+
+def sweep_entry(**changes):
+    entry = {"type": "frequency_sweep", "start": 60e6, "stop": 90e6, "points": 31,
+             "reference_impedance": 50.0}
+    for key, value in changes.items():
+        if value is ...:
+            entry.pop(key)
+        else:
+            entry[key] = value
+    return entry
+
+
+SWEEP = SweepStudyDef(60e6, 90e6, 31, 50.0)
+
+
+def test_sweep_study_is_read(tmp_path):
+    write(tmp_path, project_dict(study=sweep_entry()))
+    study = Project.open(tmp_path).study
+    assert study == SWEEP
+    assert study.highest_frequency == 90e6
+    assert study.frequencies()[[0, 1, -1]].tolist() == [60e6, 61e6, 90e6]
+
+
+def test_sweep_study_is_written_with_its_keys_in_order(tmp_path):
+    p = Project.create(tmp_path / "p", "P")
+    p.set_study(SWEEP)
+    raw = json.loads((tmp_path / "p" / "project.json").read_text(encoding="utf-8"))
+    assert raw["format_version"] == FORMAT_VERSION == 6
+    assert raw["study"] == sweep_entry()
+    assert list(raw["study"]) == ["type", "start", "stop", "points", "reference_impedance"]
+    assert Project.open(tmp_path / "p").study == SWEEP
+
+
+@pytest.mark.parametrize("study, match", [
+    (sweep_entry(stop=...), "study: missing.*stop"),
+    (sweep_entry(frequency=75e6), "study: unknown field.*frequency"),
+    (sweep_entry(start=0), "study.start must be a finite number > 0"),
+    (sweep_entry(stop=60e6), "study.stop must be greater than study.start"),
+    (sweep_entry(stop=50e6), "study.stop must be greater than study.start"),
+    (sweep_entry(points=1), "study.points must be an integer from 2 to 10001"),
+    (sweep_entry(points=10002), "study.points"),
+    (sweep_entry(points=31.0), "study.points"),
+    (sweep_entry(points=True), "study.points"),
+    (sweep_entry(reference_impedance=-50), "study.reference_impedance"),
+    (study_entry(start=60e6), "study: unknown field.*start"),
+])
+def test_bad_sweep_study_is_refused(tmp_path, study, match):
+    write(tmp_path, project_dict(study=study))
+    with pytest.raises(ProjectError, match=match):
+        Project.open(tmp_path)
+
+
+def test_a_refused_sweep_is_not_saved(tmp_path):
+    p = Project.create(tmp_path / "p", "P")
+    with pytest.raises(ProjectError, match="study.stop"):
+        p.set_study(SweepStudyDef(90e6, 60e6, 31))
+    assert p.study is None and Project.open(tmp_path / "p").study is None
+
+
+def test_format_5_opens_as_format_6_without_writing(tmp_path):
+    write(tmp_path, project_dict(version=5, ports=[gap_entry()], study=study_entry()))
+    before = (tmp_path / "project.json").read_bytes()
+    p = Project.open(tmp_path)
+    assert p.migrated_from == 5 and p.data.format_version == 6
+    assert p.ports == [GAP] and p.study == StudyDef(75e6, 50.0)
+    assert (tmp_path / "project.json").read_bytes() == before
+    p.set_study(SWEEP)                               # written in format 6 at the next change
+    raw = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
+    assert raw["format_version"] == 6 and raw["study"] == sweep_entry()
+
+
+def test_format_5_with_a_sweep_is_refused(tmp_path):
+    write(tmp_path, project_dict(version=5, study=sweep_entry()))
+    with pytest.raises(ProjectError, match="'frequency_sweep' is not part of format version 5"):
         Project.open(tmp_path)
