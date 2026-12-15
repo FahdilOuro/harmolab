@@ -19,13 +19,16 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from interface.core import CutPortDef, GapPortDef, PortDef, StudyDef, SweepStudyDef
+from interface.core import (
+    CutPortDef, DisplayUnits, GapPortDef, PortDef, StudyDef, SweepStudyDef,
+)
 from interface.core.project import (
     PORT_TYPE_DELTA_GAP_CUT, PORT_TYPE_DELTA_GAP_EDGE, PORT_TYPE_ENHANCED_GAP,
     STUDY_TYPE_RADIATION, STUDY_TYPE_SWEEP, SWEEP_MAX_POINTS, SWEEP_MIN_POINTS,
 )
 from interface.core.units import (
-    format_frequency, format_length, format_number, from_metres, to_metres,
+    FREQUENCY_UNITS, LENGTH_UNITS, format_frequency, format_length, format_number, from_metres,
+    to_metres,
 )
 from interface.gui.i18n import tr
 
@@ -354,19 +357,23 @@ class StudyDialog(QDialog):
     """The study: radiation at one frequency, or a frequency sweep (start,
     stop, number of frequencies), and the reference impedance of S11.
 
-    `longest_edge` (m), if given, is used to show how the mesh compares with
-    the wavelength at the highest frequency: the usual rule for RWG meshes is
-    edges shorter than λ/10.
+    Frequencies are typed in `frequency_unit` (the project's), which the unit
+    box next to them changes for this dialog. `longest_edge` (m), if given, is
+    used to show how the mesh compares with the wavelength at the highest
+    frequency: the usual rule for RWG meshes is edges shorter than λ/10.
     """
 
     SPEED_OF_LIGHT = 299_792_458.0  # m/s, only for the λ shown in the dialog
+    # Decimals of the frequency boxes in each unit: down to 1 Hz.
+    _DECIMALS = {"Hz": 0, "kHz": 3, "MHz": 6, "GHz": 9}
 
     def __init__(self, parent, *, study=None, longest_edge: float | None = None,
-                 length_unit: str = "mm"):
+                 length_unit: str = "mm", frequency_unit: str = "MHz"):
         super().__init__(parent)
         self.setWindowTitle(tr("Study"))
         self._longest_edge = longest_edge
         self._unit = length_unit
+        self._frequency_unit = frequency_unit
 
         sweep = study if isinstance(study, SweepStudyDef) else None
         single = study if isinstance(study, StudyDef) else None
@@ -379,9 +386,17 @@ class StudyDialog(QDialog):
             self.type_combo.addItem(tr(text), value)
         self.type_combo.setCurrentIndex(self.type_combo.findData(
             STUDY_TYPE_SWEEP if sweep else STUDY_TYPE_RADIATION))
-        self.frequency_box = _spin(1e-6, 1e7, 6, frequency / 1e6, "MHz")
-        self.start_box = _spin(1e-6, 1e7, 6, start / 1e6, "MHz")
-        self.stop_box = _spin(1e-6, 1e7, 6, stop / 1e6, "MHz")
+        self.unit_combo = QComboBox()
+        for unit in FREQUENCY_UNITS:
+            self.unit_combo.addItem(unit, unit)
+        self.unit_combo.setCurrentIndex(self.unit_combo.findData(frequency_unit))
+        self.frequency_box = QDoubleSpinBox()
+        self.start_box = QDoubleSpinBox()
+        self.stop_box = QDoubleSpinBox()
+        for box, value in ((self.frequency_box, frequency), (self.start_box, start),
+                           (self.stop_box, stop)):
+            box.setAlignment(Qt.AlignmentFlag.AlignRight)
+            self._set_box(box, value)
         self.points_box = QSpinBox()
         self.points_box.setRange(SWEEP_MIN_POINTS, SWEEP_MAX_POINTS)
         self.points_box.setValue(sweep.points if sweep else 101)
@@ -394,6 +409,7 @@ class StudyDialog(QDialog):
 
         self.form = QFormLayout()
         self.form.addRow(tr("Type"), self.type_combo)
+        self.form.addRow(tr("Frequency unit"), self.unit_combo)
         self.form.addRow(tr("Frequency"), self.frequency_box)
         self.form.addRow(tr("Start frequency"), self.start_box)
         self.form.addRow(tr("Stop frequency"), self.stop_box)
@@ -411,6 +427,34 @@ class StudyDialog(QDialog):
             box.valueChanged.connect(self._update)
         self.points_box.valueChanged.connect(self._update)
         self.type_combo.currentIndexChanged.connect(self._update)
+        self.unit_combo.currentIndexChanged.connect(self._on_unit_changed)
+        self._update()
+
+    @property
+    def frequency_unit(self) -> str:
+        return self._frequency_unit
+
+    def _size(self) -> float:
+        return FREQUENCY_UNITS[self._frequency_unit]
+
+    def _set_box(self, box, value_hz: float):
+        """Range, decimals, suffix of a frequency box in the current unit, and its value."""
+        size = self._size()
+        box.blockSignals(True)
+        box.setDecimals(self._DECIMALS[self._frequency_unit])
+        box.setRange(1.0 / size, 1e13 / size)
+        box.setSuffix(f" {self._frequency_unit}")
+        box.setValue(value_hz / size)
+        box.blockSignals(False)
+
+    def _hz(self, box) -> float:
+        return box.value() * self._size()
+
+    def _on_unit_changed(self, _index):
+        values = [self._hz(box) for box in (self.frequency_box, self.start_box, self.stop_box)]
+        self._frequency_unit = self.unit_combo.currentData()
+        for box, value in zip((self.frequency_box, self.start_box, self.stop_box), values):
+            self._set_box(box, value)
         self._update()
 
     @property
@@ -421,10 +465,9 @@ class StudyDialog(QDialog):
         """The StudyDef or SweepStudyDef the fields give."""
         z0 = self.z0_box.value()
         if self.is_sweep:
-            return SweepStudyDef(start=self.start_box.value() * 1e6,
-                                 stop=self.stop_box.value() * 1e6,
+            return SweepStudyDef(start=self._hz(self.start_box), stop=self._hz(self.stop_box),
                                  points=self.points_box.value(), reference_impedance=z0)
-        return StudyDef(frequency=self.frequency_box.value() * 1e6, reference_impedance=z0)
+        return StudyDef(frequency=self._hz(self.frequency_box), reference_impedance=z0)
 
     def _update(self, *_):
         sweep = self.is_sweep
@@ -437,13 +480,13 @@ class StudyDialog(QDialog):
             self.hint.setText(tr("The stop frequency must be above the start frequency."))
             return
         ok.setEnabled(True)
-        highest = (self.stop_box.value() if sweep else self.frequency_box.value()) * 1e6
+        highest = self._hz(self.stop_box if sweep else self.frequency_box)
         wavelength = self.SPEED_OF_LIGHT / highest
         text = f"λ = {format_length(wavelength, 'm' if wavelength >= 1 else self._unit)}"
         if sweep:
-            step = (self.stop_box.value() - self.start_box.value()) / (self.points_box.value() - 1)
+            step = (self._hz(self.stop_box) - self._hz(self.start_box)) / (self.points_box.value() - 1)
             text = tr("Step {step}; at the stop frequency, ").format(
-                step=format_frequency(step * 1e6)) + text
+                step=format_frequency(step)) + text   # its own prefix: a step is small
         if self._longest_edge:
             ratio = wavelength / self._longest_edge
             text += tr("; longest mesh edge = λ/{ratio}").format(ratio=format_number(ratio, 3))
@@ -456,6 +499,41 @@ class StudyDialog(QDialog):
     def wavelength_ratio(frequency: float, longest_edge: float) -> float:
         """λ / longest edge (the mesh is fine enough when it is >= 10)."""
         return StudyDialog.SPEED_OF_LIGHT / frequency / longest_edge if longest_edge else math.inf
+
+
+class UnitsDialog(QDialog):
+    """The units the project shows and takes lengths and frequencies in (as
+    CST's Units dialog). The values stay in SI: only what is shown changes."""
+
+    def __init__(self, parent, *, units: DisplayUnits | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Units"))
+        units = units or DisplayUnits()
+        self.length_combo = QComboBox()
+        for unit in LENGTH_UNITS:
+            self.length_combo.addItem(unit, unit)
+        self.length_combo.setCurrentIndex(self.length_combo.findData(units.length))
+        self.frequency_combo = QComboBox()
+        for unit in FREQUENCY_UNITS:
+            self.frequency_combo.addItem(unit, unit)
+        self.frequency_combo.setCurrentIndex(self.frequency_combo.findData(units.frequency))
+        form = QFormLayout()
+        form.addRow(tr("Length"), self.length_combo)
+        form.addRow(tr("Frequency"), self.frequency_combo)
+        note = QLabel(tr("The project stores every value in SI (metres, hertz): only the "
+                         "values shown and typed change."))
+        note.setWordWrap(True)
+        self.buttons = _ok_cancel()
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(note)
+        layout.addWidget(self.buttons)
+
+    def units(self) -> DisplayUnits:
+        return DisplayUnits(length=self.length_combo.currentData(),
+                            frequency=self.frequency_combo.currentData())
 
 
 # Image formats of File > Export image: extension -> label (English, shown

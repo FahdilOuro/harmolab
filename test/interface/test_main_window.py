@@ -20,13 +20,14 @@ from PySide6.QtCore import QEventLoop  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox  # noqa: E402
 
 from interface.core import (  # noqa: E402
-    CutPortDef, GapPortDef, PortDef, ProjectError, StudyDef, SweepStudyDef, load_msh,
+    CutPortDef, DisplayUnits, GapPortDef, PortDef, ProjectError, StudyDef, SweepStudyDef,
+    load_msh,
 )
 from interface.core.simulation import (  # noqa: E402
     COMPLETED, STOPPED, PortPlacementError, SolverMesh, list_runs, load_run, locate_port,
 )
 from interface.gui.dialogs import (  # noqa: E402
-    CUSTOM_DIRECTION, PortDialog, StudyDialog, default_cut,
+    CUSTOM_DIRECTION, PortDialog, StudyDialog, UnitsDialog, default_cut,
 )
 
 FEED = PortDef("feed", point=(0.0, 0.0, 0.0), direction=(0.0, 1.0, 0.0))
@@ -343,6 +344,7 @@ def test_save_rewrites_the_project_file(window, monkeypatch):
     assert window.act_save.isEnabled()
     raw = json.loads(window.project.project_file.read_text(encoding="utf-8"))
     raw["format_version"] = 4                         # an older file, opened and migrated
+    del raw["display_units"]                          # (since version 7)
     window.project.project_file.write_text(json.dumps(raw), encoding="utf-8")
     assert window.open_project(window.project.path)
     assert window.project.migrated_from == 4
@@ -881,6 +883,37 @@ def test_study_dialog_sweep(app):
     assert ok_button(dialog).isEnabled() and "coarser than λ/10" in dialog.hint.text()
 
 
+def test_study_dialog_frequency_unit(app):
+    dialog = StudyDialog(None, study=SweepStudyDef(60e6, 90e6, 31), frequency_unit="GHz")
+    assert dialog.start_box.suffix() == " GHz" and dialog.start_box.value() == pytest.approx(0.06)
+    dialog.unit_combo.setCurrentIndex(dialog.unit_combo.findData("MHz"))
+    assert dialog.frequency_unit == "MHz" and dialog.stop_box.value() == pytest.approx(90.0)
+    assert dialog.study() == SweepStudyDef(60e6, 90e6, 31)      # the values stay in hertz
+    dialog.stop_box.setValue(2400.0)
+    assert dialog.study().stop == pytest.approx(2.4e9)
+
+
+def test_units_dialog(app):
+    dialog = UnitsDialog(None, units=DisplayUnits("cm", "GHz"))
+    assert dialog.units() == DisplayUnits("cm", "GHz")
+    dialog.length_combo.setCurrentIndex(dialog.length_combo.findData("m"))
+    assert dialog.units() == DisplayUnits("m", "GHz")
+
+
+def test_units_of_the_project_are_shown_everywhere(window):
+    window.project.add_port(FEED)
+    window.project.set_study(StudyDef(75e6))
+    window._after_model_change(select=("port", "feed"))
+    assert properties(window)["Feed edge"].endswith(" mm")
+    assert window.set_display_units(DisplayUnits("cm", "GHz"))
+    assert window.project.display_units == DisplayUnits("cm", "GHz")
+    assert window._log_entries[-1][2] == "Units: lengths in cm, frequencies in GHz."
+    window._after_model_change(select=("port", "feed"))
+    assert properties(window)["Feed edge"].endswith(" cm")
+    assert "GHz" in window.tree_items["Studies"].child(0).text(0)
+    assert not window.set_display_units(DisplayUnits("cm", "GHz"))   # nothing changes
+
+
 def test_study_dialog_opens_on_a_sweep(app):
     dialog = StudyDialog(None, study=SweepStudyDef(60e6, 90e6, 31))
     assert dialog.is_sweep and dialog.study() == SweepStudyDef(60e6, 90e6, 31)
@@ -949,7 +982,7 @@ def test_sweep_run_in_the_window(app, window, tmp_path):
     assert window.import_reference(file)
     assert [c.name for c in window.reference_curves] == ["sweep.s1p"]
     assert window.act_clear_references.isEnabled()
-    assert "Reference sweep.s1p" in properties(window)
+    assert "sweep.s1p" in properties(window)            # named after its file
     assert window.import_reference(file)                     # the same file once
     assert len(window.reference_curves) == 1
     bad = tmp_path / "bad.s1p"
@@ -957,5 +990,26 @@ def test_sweep_run_in_the_window(app, window, tmp_path):
     monkey_errors = []
     window._report_error = lambda title, error: monkey_errors.append(str(error))
     assert not window.import_reference(bad) and "not a multiple" in monkey_errors[0]
+
+    # The mouse on the plot: a line, a marker, an imported curve hidden.
+    interaction = window.plot_interaction
+    assert window.canvas.figure._harmolab_plot.key == "s11"
+    interaction.ask_value = lambda title, label, value, decimals: -10.0
+    interaction.add_line()
+    assert window.plot_marks("s11").lines == [-10.0]
+    assert any(k.startswith("Band below −10.00 dB") for k in properties(window))
+    interaction.add_marker(interaction.extreme(0, maximum=False))
+    assert properties(window)["M1"].endswith(" dB")
+    window.set_curve_shown("sweep.s1p", False)
+    assert "sweep.s1p" not in properties(window)
+    window.set_curve_shown("sweep.s1p", True)
+    assert "sweep.s1p" in properties(window)
+    window.show_result("smith")
+    assert window.canvas.figure._harmolab_plot.kind == "smith"
+    assert window.plot_marks("smith").lines == []          # each plot its own
+
     window.clear_references()
     assert window.reference_curves == [] and not window.act_clear_references.isEnabled()
+    # Another project: no marks, no curves.
+    assert window.new_project(tmp_path / "other", "Other")
+    assert window.plot_marks("s11").lines == []

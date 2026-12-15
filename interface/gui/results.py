@@ -88,7 +88,9 @@ class DrawContext:
     colour_bar: bool = True      # an exported image may leave it out
     factor: float = 1.0          # line widths and text sizes (exported images)
     scale: float = 1.0           # a length for glyphs (mesh_view.view_scale)
-    references: tuple = ()       # reference curves (interface.core.touchstone.ReferenceCurve)
+    references: tuple = ()       # imported curves shown (interface.core.touchstone.ReferenceCurve)
+    marks: object = None         # what the user added to the plot (sweep_results.PlotMarks)
+    frequency_unit: str = "MHz"  # unit the frequencies are shown in (the project's)
 
 
 # ------------------------------------------------------------------ result views

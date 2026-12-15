@@ -25,10 +25,11 @@ from pathlib import Path
 from typing import Any
 
 from interface.core.mesh_model import MeshImportError, SurfaceMesh, load_msh
+from interface.core.units import FREQUENCY_UNITS, LENGTH_UNITS
 
 # Current on-disk format version. Any change of the fields or of their meaning
 # means +1 (README, "Versioning").
-FORMAT_VERSION = 6
+FORMAT_VERSION = 7
 
 # Name of the metadata file inside each project directory.
 PROJECT_FILENAME = "project.json"
@@ -71,7 +72,11 @@ SWEEP_MIN_POINTS, SWEEP_MAX_POINTS = 2, 10001
 # Keys of project.json, of its `mesh` object, of each port and of the study,
 # in the order they are written.
 _TOP_KEYS_V1 = ("format_version", "name", "created", "modified", "units", "mesh")
-_TOP_KEYS = _TOP_KEYS_V1 + ("ports", "study")
+_TOP_KEYS_V2 = _TOP_KEYS_V1 + ("ports", "study")
+# Since version 7: the units the window shows and takes values in.
+_TOP_KEYS = ("format_version", "name", "created", "modified", "units", "display_units", "mesh",
+             "ports", "study")
+_DISPLAY_UNIT_KEYS = ("length", "frequency")
 _MESH_KEYS = ("path", "size", "sha256")
 # The keys of a port depend on its type.
 _PORT_KEYS = {
@@ -250,6 +255,15 @@ class SweepStudyDef:
 AnyStudy = StudyDef | SweepStudyDef
 
 
+@dataclass(frozen=True)
+class DisplayUnits:
+    """The units the window shows and takes lengths and frequencies in. Values
+    are stored in SI whatever these are (README, "Units")."""
+
+    length: str = "mm"        # a key of interface.core.units.LENGTH_UNITS
+    frequency: str = "MHz"    # a key of interface.core.units.FREQUENCY_UNITS
+
+
 @dataclass
 class ProjectData:
     """Exact contents of `project.json` for the current FORMAT_VERSION.
@@ -266,6 +280,7 @@ class ProjectData:
     mesh: MeshInfo | None = None  # None until a mesh is imported
     ports: list[AnyPort] = dataclasses.field(default_factory=list)
     study: AnyStudy | None = None  # None until the study is set up
+    display_units: DisplayUnits = DisplayUnits()   # since version 7
 
 
 @dataclass(frozen=True)
@@ -558,6 +573,17 @@ class Project:
             data.ports = [p for p in data.ports if p.name != name]
         self._edit(change)
 
+    @property
+    def display_units(self) -> DisplayUnits:
+        """The units the window shows lengths and frequencies in."""
+        return self._data.display_units
+
+    def set_display_units(self, units: DisplayUnits) -> None:
+        """Set the display units and save (the values stay in SI)."""
+        def change(data: ProjectData) -> None:
+            data.display_units = units
+        self._edit(change)
+
     def set_study(self, study: AnyStudy | None) -> None:
         """Set (or, with None, remove) the study and save."""
         def change(data: ProjectData) -> None:
@@ -837,6 +863,32 @@ def _migrate_4_to_5(raw: dict) -> dict:
     return {**raw, "format_version": 5, "ports": ports}
 
 
+def _migrate_6_to_7(raw: dict) -> dict:
+    """Format 6 -> 7: version 7 adds `display_units`; a version 6 project was
+    shown in millimetres and megahertz."""
+    out = {}
+    for key, value in raw.items():
+        out[key] = value
+        if key == "units":
+            out["display_units"] = {"length": "mm", "frequency": "MHz"}
+    out["format_version"] = 7
+    return out
+
+
+def _parse_display_units(raw: Any) -> DisplayUnits:
+    """Check `display_units` (README, "Units") and convert it into DisplayUnits."""
+    if not isinstance(raw, dict):
+        raise ProjectError(f"display_units must be an object, got {raw!r}")
+    _check_keys(raw, _DISPLAY_UNIT_KEYS, "display_units")
+    if not isinstance(raw["length"], str) or raw["length"] not in LENGTH_UNITS:
+        raise ProjectError(f"display_units.length must be one of {', '.join(LENGTH_UNITS)}, "
+                           f"got {raw['length']!r}")
+    if not isinstance(raw["frequency"], str) or raw["frequency"] not in FREQUENCY_UNITS:
+        raise ProjectError(f"display_units.frequency must be one of "
+                           f"{', '.join(FREQUENCY_UNITS)}, got {raw['frequency']!r}")
+    return DisplayUnits(length=raw["length"], frequency=raw["frequency"])
+
+
 def _migrate_5_to_6(raw: dict) -> dict:
     """Format 5 -> 6: version 6 adds the study type "frequency_sweep"; the
     study of version 5 (always "radiation") is unchanged."""
@@ -906,23 +958,27 @@ def _parse_data(raw: Any) -> tuple[ProjectData, int | None]:
         raw = _migrate_1_to_2(raw)
         version = 2
     if version == 2:
-        _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=2)
+        _check_keys(raw, _TOP_KEYS_V2, PROJECT_FILENAME, version=2)
         _check_port_types(raw["ports"], 2)
         raw = _migrate_2_to_3(raw)
         version = 3
     if version == 3:
-        _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=3)
+        _check_keys(raw, _TOP_KEYS_V2, PROJECT_FILENAME, version=3)
         _check_port_types(raw["ports"], 3)
         raw = _migrate_3_to_4(raw)
         version = 4
     if version == 4:
-        _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=4)
+        _check_keys(raw, _TOP_KEYS_V2, PROJECT_FILENAME, version=4)
         _check_port_types(raw["ports"], 4)
         raw = _migrate_4_to_5(raw)
         version = 5
     if version == 5:
-        _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME, version=5)
+        _check_keys(raw, _TOP_KEYS_V2, PROJECT_FILENAME, version=5)
         raw = _migrate_5_to_6(raw)
+        version = 6
+    if version == 6:
+        _check_keys(raw, _TOP_KEYS_V2, PROJECT_FILENAME, version=6)
+        raw = _migrate_6_to_7(raw)
     _check_keys(raw, _TOP_KEYS, PROJECT_FILENAME)
     mesh_raw = raw["mesh"]
     if mesh_raw is not None and not isinstance(mesh_raw, dict):
@@ -951,6 +1007,7 @@ def _parse_data(raw: Any) -> tuple[ProjectData, int | None]:
                 f"mesh.sha256 must be 64 lowercase hexadecimal characters, got {sha256!r}")
         mesh = MeshInfo(path=path, size=size, sha256=sha256)
 
+    display_units = _parse_display_units(raw["display_units"])
     ports = _parse_ports(raw["ports"])
     study = _parse_study(raw["study"])
 
@@ -963,6 +1020,7 @@ def _parse_data(raw: Any) -> tuple[ProjectData, int | None]:
         mesh=mesh,
         ports=ports,
         study=study,
+        display_units=display_units,
     )
     return data, migrated_from
 
@@ -1073,6 +1131,8 @@ def _data_to_dict(data: ProjectData) -> dict[str, Any]:
         "created": data.created,
         "modified": data.modified,
         "units": data.units,
+        "display_units": {"length": data.display_units.length,
+                          "frequency": data.display_units.frequency},
         "mesh": None,
     }
     if data.mesh is not None:

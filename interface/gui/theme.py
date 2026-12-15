@@ -72,6 +72,12 @@ LIGHT_THEME = {
     "PlotLine1":           brand.BLUE_TEXT,   # main curve
     "PlotLine2":           "#B07000",         # amber, darkened for white (4.0:1)
     "PlotLine3":           brand.NAVY,
+    # Markers fixed on the sweep plots (vertical lines M1, M2, ...): hues the
+    # curves do not use, in this order (checked with the dataviz validator;
+    # the 4th marker takes the text colour, then they repeat).
+    "PlotMarker1":         "#D32F2F",         # red
+    "PlotMarker2":         "#6B45B8",         # violet
+    "PlotMarker3":         "#2F7D32",         # green (not next to red: CVD)
 }
 
 DARK_THEME = {
@@ -118,6 +124,9 @@ DARK_THEME = {
     "PlotLine1":           brand.LAB_CYAN,
     "PlotLine2":           brand.AMBER,
     "PlotLine3":           brand.PAPER,
+    "PlotMarker1":         "#E85A4F",         # red, see the light theme
+    "PlotMarker2":         "#9C7FEA",         # violet
+    "PlotMarker3":         "#2FA88A",         # blue-green (a green: same as red for deutans)
 }
 
 THEMES = {
@@ -284,7 +293,8 @@ def apply_theme(app: QApplication, name: str) -> dict:
     Returns:
         dict: The colours of the 3-D view: "background" (bottom of the
         gradient), "background_top", "edges", "port", "port_preview" and "text";
-        and of the result plots: "plot_background", "plot_grid", "plot_lines".
+        and of the result plots: "plot_background", "plot_grid", "plot_lines",
+        "plot_markers".
 
     Raises:
         ValueError: If the specified theme name is not found in THEMES.
@@ -320,4 +330,6 @@ def view3d_colours(name: str) -> dict:
         "plot_background": colors["PlotBackground"],
         "plot_grid":      colors["PlotGrid"],
         "plot_lines":     (colors["PlotLine1"], colors["PlotLine2"], colors["PlotLine3"]),
+        "plot_markers":   (colors["PlotMarker1"], colors["PlotMarker2"], colors["PlotMarker3"],
+                           colors["View3DText"]),
     }

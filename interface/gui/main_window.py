@@ -6,7 +6,7 @@ delta-gap ports and the study (one frequency), run the solver, show Z_in, S11,
 the input power and the surface current |J|; standard views (keys 0-6), images
 of the view for a paper (File > Export image), English or French (View > Language).
 Milestone 5: frequency sweep (|S11|, Z_in, Smith chart, Touchstone export,
-reference curves) and the progress of a run in the status bar.
+imported curves) and the progress of a run in the status bar.
 
 Every action that changes the project saves it at once (Project.import_mesh,
 add_port, ..., call Project.save), so there is no "unsaved changes" state and
@@ -61,8 +61,8 @@ from interface.core.units import (
 )
 from interface.gui import i18n
 from interface.gui.dialogs import (
-    EXPORT_FORMATS, ExportImageDialog, PortDialog, StudyDialog, axis_label, default_cut,
-    placement_warnings,
+    EXPORT_FORMATS, ExportImageDialog, PortDialog, StudyDialog, UnitsDialog, axis_label,
+    default_cut, placement_warnings,
 )
 from interface.gui.i18n import tr
 from interface.gui.mesh_view import (
@@ -71,7 +71,8 @@ from interface.gui.mesh_view import (
 from interface.gui.results import (
     RESULT_VIEWS, Choice, DrawContext, Toggle, available_views,
 )
-from interface.gui.sweep_results import detach_hover
+from interface.gui.plot_interaction import PlotInteraction
+from interface.gui.sweep_results import PlotMarks, detach_hover
 from interface.gui.theme import THEMES, apply_theme, view3d_colours
 
 
@@ -102,7 +103,7 @@ _REPO_ROOT = Path(interface.__file__).resolve().parent.parent
 _ORTHOGRAPHIC_KEY = "view/orthographic"
 _RESULT_SETTINGS_KEY = "results/{key}"   # display settings of each kind of result (JSON)
 _EXPORT_KEY = "dialogs/export_image"   # last choices of File > Export image
-_REFERENCE_DIR_KEY = "dialogs/reference_dir"   # folder of the last reference curve
+_REFERENCE_DIR_KEY = "dialogs/reference_dir"   # folder of the last imported curve
 
 
 def _last_dir(key: str) -> str:
@@ -222,9 +223,13 @@ class MainWindow(QMainWindow):
         self._stopping = False
         self._output_buffer = ""
         self._progress_started = 0.0     # time.monotonic() of the first progress line
-        # Reference curves (CST, measurement) drawn over the sweep results: for
-        # the session, emptied when another project is opened.
+        # Curves imported (CST, measurement) to draw over the sweep results, and
+        # the names of those the user hid; what the user added to each plot
+        # (lines, markers, zoom: view key -> PlotMarks). For the session,
+        # emptied when another project is opened.
         self.reference_curves: list = []
+        self.hidden_curves: set[str] = set()
+        self._plot_marks: dict[str, PlotMarks] = {}
         # Fixed texts: (setter, function giving the text), re-applied when the
         # language changes (see _translated).
         self._texts: list = []
@@ -233,9 +238,6 @@ class MainWindow(QMainWindow):
         self._orthographic = QSettings().value(_ORTHOGRAPHIC_KEY, False, type=bool)
         self.theme_name = theme_name
         self.view3d_theme = view3d_theme or view3d_colours(theme_name)
-        # Unit used to *show* lengths (a key of interface.core.units.LENGTH_UNITS).
-        # Values stay in metres everywhere else; this is the only place to change.
-        self.length_unit = "mm"
         # Console history (time, level, message): kept so that the console can
         # be redrawn with the colours of a new theme.
         self._log_entries: list[tuple[datetime, str, str]] = []
@@ -251,6 +253,9 @@ class MainWindow(QMainWindow):
         # The layout of a plot depends on its size (margins in points, the
         # figures beside or below the plot): drawn again when it changes.
         self.canvas.mpl_connect("resize_event", lambda event: self._on_plot_resized())
+        # Zoom, lines, markers and the right-click menu of the plots.
+        self.canvas.setFocusPolicy(Qt.FocusPolicy.StrongFocus)   # the space bar
+        self.plot_interaction = PlotInteraction(self.canvas, self)
         self.central = QStackedWidget()
         self.central.addWidget(self.plotter.interactor)
         self.central.addWidget(self.canvas)
@@ -272,6 +277,46 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(tr("No project — File > New project… or Open project…"))
         self._update_actions()
         self.log(tr("Ready."))
+
+    # ------------------------------------------------------------------ units
+
+    @property
+    def length_unit(self) -> str:
+        """Unit used to *show* and take lengths (a key of LENGTH_UNITS): the
+        project's display unit. Values stay in metres everywhere else."""
+        return self.project.display_units.length if self.project is not None else "mm"
+
+    @property
+    def frequency_unit(self) -> str:
+        """Unit used to show and take frequencies (a key of FREQUENCY_UNITS)."""
+        return self.project.display_units.frequency if self.project is not None else "MHz"
+
+    def _freq(self, value_hz: float, digits: int = 4) -> str:
+        """A frequency in the project's display unit."""
+        return format_frequency(value_hz, digits, unit=self.frequency_unit)
+
+    def units_dialog(self) -> bool:
+        """Simulation > Units: the units the project shows lengths and frequencies in."""
+        if self.project is None:
+            return False
+        dialog = UnitsDialog(self, units=self.project.display_units)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+        return self.set_display_units(dialog.units())
+
+    def set_display_units(self, units) -> bool:
+        if self.project is None or units == self.project.display_units:
+            return False
+        try:
+            self.project.set_display_units(units)
+        except ProjectError as error:
+            self._report_error(tr("Units not saved"), error)
+            return False
+        self.log(tr("Units: lengths in {length}, frequencies in {frequency}.").format(
+            length=units.length, frequency=units.frequency))
+        self._update_tree(select=self._selected_key())
+        self._refresh_shown_result()
+        return True
 
     # ------------------------------------------------------------------ progress
 
@@ -449,13 +494,13 @@ class MainWindow(QMainWindow):
                                              QKeySequence("Ctrl+E"))
         self.act_copy_image = self._action("&Copy image", self.copy_image,
                                            QKeySequence("Ctrl+Shift+C"))
-        # A frequency sweep: S11 to a Touchstone file; a reference curve (CST,
-        # a measurement) drawn over its results.
+        # A frequency sweep: S11 to a Touchstone file; a curve imported (CST,
+        # a measurement) to draw over its results.
         self.act_export_touchstone = self._action("Export &Touchstone (.s1p)…",
                                                   self.export_touchstone_dialog)
-        self.act_import_reference = self._action("Import &reference curve…",
+        self.act_import_reference = self._action("Import a &curve (Touchstone, CST)…",
                                                  self.import_reference_dialog)
-        self.act_clear_references = self._action("Remove the reference curves",
+        self.act_clear_references = self._action("Remove the imported curves",
                                                  self.clear_references)
         act_quit = self._action("&Quit", self.close, QKeySequence.StandardKey.Quit)
         for action in (self.act_new, self.act_open, self.act_save, None, self.act_import, None,
@@ -482,10 +527,11 @@ class MainWindow(QMainWindow):
         self.act_remove_port = self._action("&Remove port", self._on_remove_selected_port,
                                             QKeySequence.StandardKey.Delete)
         self.act_study = self._action("&Study settings…", self.study_dialog, QKeySequence("Ctrl+F"))
+        self.act_units = self._action("&Units…", self.units_dialog)
         self.act_run = self._action("&Run", self.run_simulation, QKeySequence("F5"))
         self.act_stop = self._action("S&top", self.stop_simulation, QKeySequence("Shift+F5"))
         for action in (self.act_add_port, self.act_edit_port, self.act_remove_port, None,
-                       self.act_study, None, self.act_run, self.act_stop):
+                       self.act_units, self.act_study, None, self.act_run, self.act_stop):
             sim_menu.addSeparator() if action is None else sim_menu.addAction(action)
 
         view_menu = self._menu(bar, "&View")
@@ -588,6 +634,7 @@ class MainWindow(QMainWindow):
         self.act_edit_port.setEnabled(has_mesh and idle and port is not None)
         self.act_remove_port.setEnabled(has_project and idle and port is not None)
         self.act_study.setEnabled(has_project and idle)
+        self.act_units.setEnabled(has_project)
         self.act_run.setEnabled(has_mesh and idle and bool(self.project.ports)
                                 and self.project.study is not None)
         self.act_stop.setEnabled(self.running)
@@ -759,6 +806,8 @@ class MainWindow(QMainWindow):
         self.run = latest_completed_run(project)
         self.shown_result = None
         self.reference_curves = []
+        self.hidden_curves = set()
+        self._plot_marks = {}
         if project.surface_mesh is not None:
             self._show_mesh(project.surface_mesh)
         else:
@@ -900,7 +949,7 @@ class MainWindow(QMainWindow):
             return False
         longest = self.mesh.edge_length_range()[1] if self.mesh is not None else None
         dialog = StudyDialog(self, study=self.project.study, longest_edge=longest,
-                             length_unit=self.length_unit)
+                             length_unit=self.length_unit, frequency_unit=self.frequency_unit)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False
         study = dialog.study()
@@ -918,14 +967,13 @@ class MainWindow(QMainWindow):
             self.log(tr("Simulation > Run (F5) starts the computation."))
         return True
 
-    @staticmethod
-    def _study_text(study) -> str:
+    def _study_text(self, study) -> str:
         """ "radiation at 75 MHz" / "frequency sweep from 60 MHz to 90 MHz (31 frequencies)"."""
         if isinstance(study, SweepStudyDef):
             return tr("frequency sweep from {start} to {stop} ({points} frequencies)").format(
-                start=format_frequency(study.start), stop=format_frequency(study.stop),
+                start=self._freq(study.start), stop=self._freq(study.stop),
                 points=study.points)
-        return tr("radiation at {frequency}").format(frequency=format_frequency(study.frequency))
+        return tr("radiation at {frequency}").format(frequency=self._freq(study.frequency))
 
     def _after_model_change(self, select=None):
         """Ports or study changed: placements, view, tree, actions."""
@@ -1048,6 +1096,8 @@ class MainWindow(QMainWindow):
             self._update_actions()
             return
         self.run = run
+        for marks in self._plot_marks.values():   # a new run: its whole curves
+            marks.limits = None
         self._log_port_results(run)
         # Select the first result: it is shown at once (the surface current).
         views = available_views(run) if self._result_fits_mesh() else []
@@ -1062,15 +1112,15 @@ class MainWindow(QMainWindow):
         if run.is_sweep:
             for port in (run.sweep or {}).get("ports", []):
                 bands = port.get("bands_below_10_db") or []
-                band = (", ".join(tr("{low} to {high}").format(low=format_frequency(lo),
-                                                               high=format_frequency(hi))
+                band = (", ".join(tr("{low} to {high}").format(low=self._freq(lo),
+                                                               high=self._freq(hi))
                                   for lo, hi in bands) or tr("none"))
                 minimum = port.get("min_s11_db")
                 self.log(tr("Port '{name}': minimum |S11| = {s11} dB at {frequency}; "
                             "band below −10 dB: {band}").format(
                     name=port["name"], band=band,
                     s11=format_number(minimum, 4) if minimum is not None else "−∞",
-                    frequency=format_frequency(port["frequency_of_min_s11"])))
+                    frequency=self._freq(port["frequency_of_min_s11"])))
             return
         radiation = ""
         if run.far_field and run.accepted_power > 0:
@@ -1124,10 +1174,10 @@ class MainWindow(QMainWindow):
             if study is not None:
                 if isinstance(study, SweepStudyDef):
                     label = tr("Frequency sweep {start} – {stop}").format(
-                        start=format_frequency(study.start), stop=format_frequency(study.stop))
+                        start=self._freq(study.start), stop=self._freq(study.stop))
                 else:
                     label = tr("Radiation at {frequency}").format(
-                        frequency=format_frequency(study.frequency))
+                        frequency=self._freq(study.frequency))
                 study_item = QTreeWidgetItem([label])
                 study_item.setData(0, _ROLE, (STUDY, None))
                 self.tree_items["Studies"].addChild(study_item)
@@ -1443,16 +1493,16 @@ class MainWindow(QMainWindow):
             step = (study.stop - study.start) / (study.points - 1)
             rows = [
                 (tr("Type"), tr("Frequency sweep")),
-                (tr("Start frequency"), format_frequency(study.start)),
-                (tr("Stop frequency"), format_frequency(study.stop)),
+                (tr("Start frequency"), self._freq(study.start)),
+                (tr("Stop frequency"), self._freq(study.stop)),
                 (tr("Frequencies"), tr("{points} (step {step})").format(
-                    points=study.points, step=format_frequency(step))),
+                    points=study.points, step=self._freq(step))),
                 (tr("Wavelength λ at the stop frequency"), lambda_text),
             ]
         else:
             rows = [
                 (tr("Type"), tr("Radiation, one frequency")),
-                (tr("Frequency"), format_frequency(study.frequency)),
+                (tr("Frequency"), self._freq(study.frequency)),
                 (tr("Wavelength λ"), lambda_text),
             ]
         rows.append((tr("Reference impedance Z0"), f"{format_number(study.reference_impedance)} Ω"))
@@ -1465,12 +1515,15 @@ class MainWindow(QMainWindow):
             rows.append((tr("Longest mesh edge"), value))
         return rows
 
-    def _draw_context(self, plotter_colours=None, *, colour_bar=True, factor=1.0):
+    def _draw_context(self, plotter_colours=None, *, colour_bar=True, factor=1.0, key=None):
         return DrawContext(mesh=self.mesh, run=self.run,
                            colours=plotter_colours or self.view3d_theme,
                            show_edges=self._show_edges, colour_bar=colour_bar, factor=factor,
                            scale=view_scale(self.mesh) if self.mesh is not None else 1.0,
-                           references=tuple(self.reference_curves))
+                           references=tuple(c for c in self.reference_curves
+                                            if c.name not in self.hidden_curves),
+                           marks=self.plot_marks(key) if key else None,
+                           frequency_unit=self.frequency_unit)
 
     def _result_view_rows(self, key):
         view = RESULT_VIEWS.get(key)
@@ -1480,18 +1533,18 @@ class MainWindow(QMainWindow):
         if not self._result_fits_mesh():
             return rows + [(tr("State"), tr("Computed on another mesh"))]
         try:
-            return rows + view.rows(self._draw_context(), self._point, self.result_settings[key])
+            return rows + view.rows(self._draw_context(key=key), self._point,
+                                    self.result_settings[key])
         except SimulationError as error:
             self.log(str(error), "error")
             return rows
 
-    @staticmethod
-    def _sweep_range_text(run) -> str:
+    def _sweep_range_text(self, run) -> str:
         sweep = run.sweep or {}
         if not sweep:
             return "?"
         return tr("{start} to {stop} ({points} frequencies)").format(
-            start=format_frequency(sweep["start"]), stop=format_frequency(sweep["stop"]),
+            start=self._freq(sweep["start"]), stop=self._freq(sweep["stop"]),
             points=sweep["points"])
 
     def _run_rows(self):
@@ -1509,7 +1562,7 @@ class MainWindow(QMainWindow):
         rows = [
             (tr("Run"), run.id),
             (tr("State"), state),
-            (tr("Frequency"), format_frequency(run.frequency) if run.frequency else
+            (tr("Frequency"), self._freq(run.frequency) if run.frequency else
              self._sweep_range_text(run)),
             (tr("RWG unknowns"), f"{run.n_unknowns}"),
             (tr("Duration"), f"{format_number(run.duration_s, 3)} s" if run.duration_s else "?"),
@@ -1531,7 +1584,7 @@ class MainWindow(QMainWindow):
             minimum = port.get("min_s11_db")
             rows.append((f"{prefix}{tr('Minimum of |S11|')}", tr("{value} at {frequency}").format(
                 value=f"{format_number(minimum, 4)} dB" if minimum is not None else "−∞ dB",
-                frequency=format_frequency(port["frequency_of_min_s11"]))))
+                frequency=self._freq(port["frequency_of_min_s11"]))))
         rows.append((tr("Folder"), str(run.path)))
         return rows
 
@@ -1611,7 +1664,7 @@ class MainWindow(QMainWindow):
         detach_hover(figure)
         figure.clear()
         try:
-            view.plot(figure, self._draw_context(colours, factor=factor),
+            view.plot(figure, self._draw_context(colours, factor=factor, key=view.key),
                       self.result_settings[view.key])
         except SimulationError as error:
             self.log(str(error), "error")
@@ -1732,11 +1785,11 @@ class MainWindow(QMainWindow):
         return True
 
     def import_reference_dialog(self) -> bool:
-        """Read a reference curve (Touchstone .sNp, CST ASCII export) to draw over the sweep."""
+        """Read a curve (Touchstone .sNp, CST ASCII export) to draw over the sweep."""
         folder = QSettings().value(_REFERENCE_DIR_KEY, str(self.project.path if self.project
                                                           else Path.home()))
         path, _ = QFileDialog.getOpenFileName(
-            self, tr("Import reference curve"), folder,
+            self, tr("Import a curve"), folder,
             tr("Touchstone or CST export (*.s1p *.s2p *.s3p *.s4p *.txt *.dat *.csv);;"
                "All files (*)"))
         if not path:
@@ -1745,24 +1798,47 @@ class MainWindow(QMainWindow):
         return self.import_reference(Path(path))
 
     def import_reference(self, path: Path) -> bool:
+        """Read the curve of `path` and show it (named after the file)."""
         try:
             curve = read_reference(path)
         except ReferenceError as error:
-            self._report_error(tr("Reference curve not read"), error)
+            self._report_error(tr("Curve not read"), error)
             return False
         self.reference_curves = [c for c in self.reference_curves if c.name != curve.name]
         self.reference_curves.append(curve)
-        self.log(tr("Reference curve {name}: {points} frequencies, {start} to {stop}{phase}.").format(
+        self.hidden_curves.discard(curve.name)
+        self.log(tr("Curve {name}: {points} frequencies, {start} to {stop}{phase}.").format(
             name=curve.name, points=curve.frequencies.size,
-            start=format_frequency(curve.frequencies[0]),
-            stop=format_frequency(curve.frequencies[-1]),
+            start=self._freq(curve.frequencies[0]),
+            stop=self._freq(curve.frequencies[-1]),
             phase="" if curve.s11 is not None else tr(" (|S11| only: not on the Smith chart)")))
         self._refresh_shown_result()
         return True
 
     def clear_references(self):
         self.reference_curves = []
-        self.log(tr("Reference curves removed."))
+        self.hidden_curves = set()
+        self.log(tr("Imported curves removed."))
+        self._refresh_shown_result()
+
+    # Host of the PlotInteraction: what the user adds to the plots.
+
+    def plot_marks(self, key: str) -> PlotMarks:
+        """Lines, markers and zoom the user gave the plot `key` (session)."""
+        return self._plot_marks.setdefault(key, PlotMarks())
+
+    def plot_marks_changed(self):
+        self._refresh_shown_result()
+
+    def curve_shown(self, name: str) -> bool:
+        return name not in self.hidden_curves
+
+    def set_curve_shown(self, name: str, shown: bool):
+        """Show or hide the imported curve `name` (right-click on a plot)."""
+        if shown:
+            self.hidden_curves.discard(name)
+        else:
+            self.hidden_curves.add(name)
         self._refresh_shown_result()
 
     def _refresh_shown_result(self):

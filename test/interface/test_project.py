@@ -30,6 +30,7 @@ def valid_dict(**changes):
         "created": "2026-11-17T14:32:11+01:00",
         "modified": "2026-11-17T15:07:42+01:00",
         "units": "SI",
+        "display_units": {"length": "mm", "frequency": "MHz"},
         "mesh": None,
         "ports": [],
         "study": None,
@@ -110,8 +111,9 @@ def test_create_writes_spec_layout(tmp_path):
     assert sorted(x.name for x in p.path.iterdir()) == ["meshes", "project.json", "runs"]
 
     raw = json.loads(p.project_file.read_text(encoding="utf-8"))
-    assert list(raw) == ["format_version", "name", "created", "modified", "units", "mesh",
-                         "ports", "study"]
+    assert list(raw) == ["format_version", "name", "created", "modified", "units",
+                         "display_units", "mesh", "ports", "study"]
+    assert raw["display_units"] == {"length": "mm", "frequency": "MHz"}
     assert raw["format_version"] == FORMAT_VERSION
     assert raw["name"] == "Antenne é"  # stripped
     assert raw["units"] == "SI"

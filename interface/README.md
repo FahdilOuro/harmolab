@@ -13,7 +13,9 @@ This folder holds the **front end** (user interface) of HarmoLab, run with
   3-D pattern and polar cuts (directivity, gain, realized gain; components; main lobe).
 - Milestone 5: frequency sweep (project format 6): |S11| against frequency with the band below
   a matching level, Z_in = R + jX with the resonances, the Smith chart; Touchstone export and
-  reference curves (CST, measurement) drawn over them; a progress bar for every run.
+  curves imported (CST, measurement) drawn over them; a progress bar for every run.
+- Units of the project (format 7), and the mouse on the sweep plots as in CST: zoom, horizontal
+  lines, markers with *go to the minimum / maximum*, imported curves shown or hidden one by one.
 
 The electromagnetic solver itself (MoM / RWG pipeline, characteristic modes, optimisation tools)
 lives in [`../harmolab/`](../harmolab/); the front end calls the solver and does not reimplement any of
@@ -33,13 +35,14 @@ interface/
 │   ├── project.py       project.json: create, open, import a mesh, ports, study, save
 │   ├── simulation.py    port placement, runs (prepare, execute, read back)
 │   ├── run_worker.py    the process in which the window runs the solver
-│   ├── touchstone.py    S11 to a Touchstone file; reference curves (Touchstone, CST export)
+│   ├── touchstone.py    S11 to a Touchstone file; curves imported (Touchstone, CST export)
 │   └── units.py         display units (lengths, frequencies, complex values)
 └── gui/             ← Qt (PySide6) and PyVista
     ├── main_window.py   tree, properties, console, 3-D view, menus, image export
-    ├── dialogs.py       port, study and image-export dialogs
+    ├── dialogs.py       port, study, units and image-export dialogs
     ├── results.py       the results of a run (|J|, 3-D pattern, polar cuts): tree items, settings, drawing
     ├── sweep_results.py the results of a sweep (|S11|, Z_in, Smith chart), their tooltips
+    ├── plot_interaction.py  the mouse on those plots: zoom, lines, markers, right-click menu
     ├── mesh_view.py     meshes and port glyphs as PyVista objects; standard views; colour maps
     ├── i18n.py          languages: tr(), English (default) and French
     ├── translations_fr.py   the French texts
@@ -132,21 +135,48 @@ a tenth of the sweep, so that the progress bar moves during the assembly; each b
 precompute (about 2 s for N = 107, CPU or GPU). Only the port quantities are kept (no |J|, no far
 field: a run at one frequency gives them). Its results:
 
-- *|S11| (dB)*: one curve per port, the minimum marked and labelled, the matching level
-  (−10 dB by default, a setting) and the band below it shaded; *Properties* gives the minimum
-  and each band (ends interpolated linearly in dB between two frequencies, width, fractional
-  bandwidth).
-- *Input impedance Z_in*: R_in and X_in on one axis (Ω), the resonances (X = 0, interpolated)
-  marked; *Properties* gives them with R there.
-- *Smith chart*: S11 normalised to Z0, the circle |S11| = matching level, a ring at the start
-  frequency and a square at the stop frequency.
+- *|S11| (dB)*: one curve per port, the minimum marked and labelled; the band below the first
+  horizontal line the user added is shaded (a setting); *Properties* gives the minimum and,
+  for each line, the bands below it (ends interpolated linearly in dB between two frequencies,
+  width, fractional bandwidth).
+- *Input impedance Z_in*: R_in and X_in on one axis (Ω); each point where X = 0 (interpolated)
+  is marked and labelled with its kind, frequency and R there: *resonance* where X goes from
+  − to + (series), *antiresonance* where it goes from + to − (parallel). *Properties* gives them.
+- *Smith chart*: S11 normalised to Z0 (its centre is Z = Z0, S11 = 0), a ring at the start
+  frequency and a square at the stop frequency. A circle |S11| = L (dB) around the centre is
+  where VSWR = (1 + 10^(L/20)) / (1 − 10^(L/20)): −10 dB gives VSWR 1.92; inside it the
+  match is better.
 
-Pointing at a curve shows its values at the nearest frequency of the sweep. With several ports
-every port is fed at once: Z_in and S11 are the active values (the S matrix comes later).
-*File > Export Touchstone (.s1p)* writes S11 of a port (`# Hz S RI R <Z0>`); *File > Import
-reference curve* reads a Touchstone file (S11 of a `.sNp`; S, Z or Y; RI, MA or DB; version 1)
-or CST's ASCII export (frequency and `S1,1 [Magnitude / dB]`) and draws it dashed over the
-sweep, for the session (a curve without phase is not drawn on the Smith chart).
+Pointing at a curve shows its values at the nearest frequency of the sweep (a vertical line
+and a tooltip). The mouse, as in CST (`gui/plot_interaction.py`):
+
+| Mouse | Action |
+|-------|--------|
+| wheel | zoom in or out around the pointer |
+| left drag | zoom on the rectangle (square on the Smith chart); on a line, a circle or a marker: moves it |
+| left click | on a line, a circle or a marker: a box to type its value; on the Smith chart near the curve: fixes a marker |
+| double click, space bar | the whole curves again (the plot takes the keyboard when the pointer enters it) |
+| right click | add a horizontal line (on the Smith chart, a circle \|S11\| = constant); fix a marker here, or at the minimum / maximum of a curve; on a marker, move it to the minimum / maximum, edit its frequency, remove it; on a line, edit or remove it; remove every marker and line; one check box per imported file, *Add “name” to the plot*; import a curve; whole view |
+
+Nothing is drawn by default (no −10 dB line). Markers M1, M2, … each have their colour (red,
+violet, green, then the text colour; `PlotMarker1-3` of the theme, checked with the dataviz
+palette validator) and show their values in a box framed in that colour (on the Smith chart, one
+block per marker beside the chart: f, Z, |S11|, VSWR) and in *Properties*. The Smith chart takes
+the whole height of the figure. Lines, markers
+and the zoom belong to each plot for the session (not saved; emptied when another project is
+opened; the zoom is reset by a new run); an exported image shows them.
+
+With several ports every port is fed at once: Z_in and S11 are the active values (the S matrix
+comes later). *File > Export Touchstone (.s1p)* writes S11 of a port (`# Hz S RI R <Z0>`);
+*File > Import a curve (Touchstone, CST)* reads a Touchstone file (S11 of a `.sNp`; S, Z or Y;
+RI, MA or DB; version 1) or CST's ASCII export (frequency and `S1,1 [Magnitude / dB]`) and draws
+it dashed over the sweep, named after its file, for the session (a curve without phase is not
+drawn on the Smith chart).
+
+**Units.** *Simulation > Units…* (as CST's Units dialog): lengths in m, cm, mm or µm,
+frequencies in Hz, kHz, MHz or GHz, saved in the project (`display_units`). Dialogs, *Properties*,
+the tree and the axes of the plots use them; the study dialog also has a unit box next to its
+frequencies, for that dialog. The project keeps every value in SI.
 
 **Far field.** Every run at one frequency also computes the far field of its currents
 (`harmolab/efield/far_field.py`: the radiation integral of the RWG currents, by a Dunavant rule
@@ -229,17 +259,18 @@ format does **not** prescribe them.
 
 ---
 
-## Schema — version 6
+## Schema — version 7
 
 A project with a mesh, one port and the study:
 
 ```json
 {
-  "format_version": 5,
+  "format_version": 7,
   "name": "Strip dipole",
   "created": "2026-12-01T14:32:11+01:00",
   "modified": "2026-12-01T15:07:42+01:00",
   "units": "SI",
+  "display_units": {"length": "mm", "frequency": "MHz"},
   "mesh": {
     "path": "meshes/strip.msh",
     "size": 3127,
@@ -267,11 +298,12 @@ A project just created:
 
 ```json
 {
-  "format_version": 5,
+  "format_version": 7,
   "name": "New project",
   "created": "2026-12-01T14:32:11+01:00",
   "modified": "2026-12-01T14:32:11+01:00",
   "units": "SI",
+  "display_units": {"length": "mm", "frequency": "MHz"},
   "mesh": null,
   "ports": [],
   "study": null
@@ -286,11 +318,12 @@ A *number* is a JSON integer or decimal number, finite (`NaN` and `Infinity` are
 
 | Field | Type | Rule |
 |-------|------|------|
-| `format_version` | integer | `5` for this schema (`1` to `4` are read and converted, see [Versioning](#versioning)). JSON `true`/`false` and `5.0` are not accepted. |
+| `format_version` | integer | `7` for this schema (`1` to `6` are read and converted, see [Versioning](#versioning)). JSON `true`/`false` and `7.0` are not accepted. |
 | `name` | string | Display name, not empty (after removing surrounding spaces). Free text, accents allowed. Independent of the directory name: renaming or moving the directory does not change it, and the two may differ. |
 | `created` | string | Date and time of creation, ISO 8601 **with UTC offset**, to the second (`2026-11-17T14:32:11+01:00`). Written once, never changed. |
 | `modified` | string | Same format. Set to the current time on **every save**. |
 | `units` | string | Only `"SI"` (see [Units](#units)). |
+| `display_units` | object | The units the window shows and takes values in (since version 7): exactly `length` (`"m"`, `"cm"`, `"mm"` or `"µm"`) and `frequency` (`"Hz"`, `"kHz"`, `"MHz"` or `"GHz"`). They change no stored value. |
 | `mesh` | object or `null` | The mesh of the project, or `null` if none has been imported yet. |
 | `mesh.path` | string | Path of the copied file, see [Mesh path](#mesh-path). |
 | `mesh.size` | integer | Size of that file in bytes, ≥ 0. |
@@ -370,7 +403,8 @@ mesh, the coordinates of the `.msh` file are read as **metres** (this is what
 `interface/core/mesh_model.py` assumes). A geometry drawn in millimetres in Gmsh must
 be scaled before import, otherwise the antenna is 1000 times too large. A scale or
 unit field for the mesh would be a new format version. The window *shows* and *takes*
-lengths in millimetres and frequencies in MHz; it converts them at that moment only.
+lengths and frequencies in `display_units` (millimetres and MHz for a new project); it converts
+them at that moment only.
 
 ### Mesh path
 
@@ -420,7 +454,7 @@ Opening **never writes** `project.json`. The checks below are made in this order
 
 1. `project.json` is missing, is not UTF-8, or is not valid JSON, or its top level is not an object.
 2. `format_version` is missing or not an integer.
-3. `format_version` > 5: "created by a newer version of the application". The file
+3. `format_version` > 7: "created by a newer version of the application". The file
    is not modified, so the newer version can still open it.
 4. `format_version` < 1: invalid.
 5. A required key is missing, or a key is **unknown** (at the top level, in `mesh`, in a
@@ -565,8 +599,9 @@ its progress bar (`parse_progress`) and shows the others in the console.
 | 4 | Adds the port type `"enhanced_gap"` (`feed_point`, `axis`, `gap_width`, no `direction`). A version 3 file is read as it is (an `"enhanced_gap"` in a version 2 or 3 file is refused). An application of version 3 refuses a version 4 file. |
 | 5 | The enhanced gap takes a `direction` (any vector, as the other ports) instead of `axis`, and feeds the whole cross-section of the conductor connected to `feed_point` in the gap (a slab of width `gap_width`) instead of a cube of side `gap_width`. A version 4 file is converted: `"axis": "y"` becomes `"direction": [0.0, 1.0, 0.0]`; where the cube took the whole cross-section the gap is the same. An application of version 4 refuses a version 5 file. |
 | 6 | Adds the study type `"frequency_sweep"` (`start`, `stop`, `points`, `reference_impedance`). A version 5 file is read as it is (a `"frequency_sweep"` in a version 5 file is refused). An application of version 5 refuses a version 6 file. |
+| 7 | Adds `display_units` (`length`, `frequency`), after `units`. A version 6 file is read with `{"length": "mm", "frequency": "MHz"}`, what the window showed until then (a `display_units` in a version 6 file is refused). An application of version 6 refuses a version 7 file. |
 
-## Not in version 6
+## Not in version 7
 
 - Lumped loads, lossy conductors: `type` values or fields of a later version.
 - Several studies, scattering (plane wave), characteristic modes, the S matrix of several

@@ -78,7 +78,8 @@ def test_brand_colours_are_used():
 def test_apply_theme(app, name):
     view3d = apply_theme(app, name)
     assert set(view3d) == {"background", "background_top", "edges", "port", "port_preview",
-                           "text", "plot_background", "plot_grid", "plot_lines"}
+                           "text", "plot_background", "plot_grid", "plot_lines",
+                           "plot_markers"}
     assert app.palette().highlight().color().name().upper() == THEMES[name]["Highlight"].upper()
     assert "QDockWidget::title" in app.styleSheet()
 
@@ -119,7 +120,10 @@ VISIBLE = [("CheckBorder", "Base"), ("CheckBorder", "Window"), ("CheckFill", "Ba
            ("CheckFill", "Window"),
            # curves of the result plots on their background
            ("PlotLine1", "PlotBackground"), ("PlotLine2", "PlotBackground"),
-           ("PlotLine3", "PlotBackground")]
+           ("PlotLine3", "PlotBackground"),
+           # markers of the sweep plots
+           ("PlotMarker1", "PlotBackground"), ("PlotMarker2", "PlotBackground"),
+           ("PlotMarker3", "PlotBackground")]
 
 
 @pytest.mark.parametrize("name", THEMES)

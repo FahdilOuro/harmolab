@@ -69,12 +69,32 @@ def from_metres(value_m: float, unit: str) -> float:
     return value_m * units_per_metre(unit)
 
 
+# Frequency units a project can show: size in hertz.
+FREQUENCY_UNITS = {
+    "Hz": 1.0,
+    "kHz": 1e3,
+    "MHz": 1e6,
+    "GHz": 1e9,
+}
+
 # Frequency prefixes, largest first: the first one for which the value is >= 1 is used.
 _FREQUENCY_UNITS = (("THz", 1e12), ("GHz", 1e9), ("MHz", 1e6), ("kHz", 1e3), ("Hz", 1.0))
 
 
-def format_frequency(value_hz: float, digits: int = 4) -> str:
-    """A frequency in Hz with the prefix that suits it: 75e6 -> "75.00 MHz"."""
+def frequency_size(unit: str) -> float:
+    """The size of one `unit` (a key of FREQUENCY_UNITS) in hertz."""
+    try:
+        return FREQUENCY_UNITS[unit]
+    except KeyError:
+        raise ValueError(f"Unknown frequency unit {unit!r}; known: "
+                         f"{', '.join(FREQUENCY_UNITS)}") from None
+
+
+def format_frequency(value_hz: float, digits: int = 4, unit: str | None = None) -> str:
+    """A frequency in Hz, in `unit` (a key of FREQUENCY_UNITS), or with the
+    prefix that suits it when `unit` is None: 75e6 -> "75.00 MHz"."""
+    if unit is not None:
+        return f"{format_number(value_hz / frequency_size(unit), digits)} {unit}"
     for unit, size in _FREQUENCY_UNITS:
         if abs(value_hz) >= size:
             return f"{format_number(value_hz / size, digits)} {unit}"

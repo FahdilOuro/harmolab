@@ -46,6 +46,8 @@ def project_dict(version=FORMAT_VERSION, **changes):
         "units": "SI",
         "mesh": None,
     }
+    if version >= 7:
+        data["display_units"] = {"length": "mm", "frequency": "MHz"}
     if version >= 2:
         data |= {"ports": [], "study": None}
     data |= changes
@@ -351,7 +353,7 @@ def test_gap_port_is_written_with_its_keys_in_order(tmp_path):
     p = Project.create(tmp_path / "p", "P")
     p.add_port(GAP)
     raw = json.loads((tmp_path / "p" / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == FORMAT_VERSION == 6
+    assert raw["format_version"] == FORMAT_VERSION == 7
     assert raw["ports"][0] == gap_entry()
     assert list(raw["ports"][0]) == ["name", "type", "feed_point", "direction", "gap_width",
                                      "amplitude", "phase_deg"]
@@ -383,16 +385,16 @@ def test_a_refused_gap_port_is_not_saved(tmp_path):
     assert p.ports == [] and Project.open(tmp_path / "p").ports == []
 
 
-def test_format_3_opens_as_format_6_without_writing(tmp_path):
+def test_format_3_opens_as_format_7_without_writing(tmp_path):
     write(tmp_path, project_dict(version=3, ports=[port_entry(), cut_entry()]))
     before = (tmp_path / "project.json").read_bytes()
     p = Project.open(tmp_path)
-    assert p.migrated_from == 3 and p.data.format_version == 6
+    assert p.migrated_from == 3 and p.data.format_version == 7
     assert p.ports == [FEED, CUT]
     assert (tmp_path / "project.json").read_bytes() == before
-    p.add_port(GAP)                                  # written in format 6 at the next change
+    p.add_port(GAP)                                  # written in format 7 at the next change
     raw = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == 6
+    assert raw["format_version"] == 7
 
 
 @pytest.mark.parametrize("axis, direction", [
@@ -401,12 +403,12 @@ def test_format_4_gap_axis_becomes_its_direction(tmp_path, axis, direction):
     write(tmp_path, project_dict(version=4, ports=[port_entry(), v4_gap_entry(axis=axis)]))
     before = (tmp_path / "project.json").read_bytes()
     p = Project.open(tmp_path)
-    assert p.migrated_from == 4 and p.data.format_version == 6
+    assert p.migrated_from == 4 and p.data.format_version == 7
     assert p.ports == [FEED, GapPortDef("gap", (0.0, 0.0, 0.0), direction, 0.01, 2.0, 45.0)]
     assert (tmp_path / "project.json").read_bytes() == before
-    p.add_port(CUT)                                  # written in format 6 at the next change
+    p.add_port(CUT)                                  # written in format 7 at the next change
     raw = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == 6
+    assert raw["format_version"] == 7
     assert raw["ports"][1] == gap_entry(direction=list(direction))
 
 
@@ -458,7 +460,7 @@ def test_sweep_study_is_written_with_its_keys_in_order(tmp_path):
     p = Project.create(tmp_path / "p", "P")
     p.set_study(SWEEP)
     raw = json.loads((tmp_path / "p" / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == FORMAT_VERSION == 6
+    assert raw["format_version"] == FORMAT_VERSION == 7
     assert raw["study"] == sweep_entry()
     assert list(raw["study"]) == ["type", "start", "stop", "points", "reference_impedance"]
     assert Project.open(tmp_path / "p").study == SWEEP
@@ -490,19 +492,64 @@ def test_a_refused_sweep_is_not_saved(tmp_path):
     assert p.study is None and Project.open(tmp_path / "p").study is None
 
 
-def test_format_5_opens_as_format_6_without_writing(tmp_path):
+def test_format_5_opens_as_format_7_without_writing(tmp_path):
     write(tmp_path, project_dict(version=5, ports=[gap_entry()], study=study_entry()))
     before = (tmp_path / "project.json").read_bytes()
     p = Project.open(tmp_path)
-    assert p.migrated_from == 5 and p.data.format_version == 6
+    assert p.migrated_from == 5 and p.data.format_version == 7
     assert p.ports == [GAP] and p.study == StudyDef(75e6, 50.0)
     assert (tmp_path / "project.json").read_bytes() == before
-    p.set_study(SWEEP)                               # written in format 6 at the next change
+    p.set_study(SWEEP)                               # written in format 7 at the next change
     raw = json.loads((tmp_path / "project.json").read_text(encoding="utf-8"))
-    assert raw["format_version"] == 6 and raw["study"] == sweep_entry()
+    assert raw["format_version"] == 7 and raw["study"] == sweep_entry()
 
 
 def test_format_5_with_a_sweep_is_refused(tmp_path):
     write(tmp_path, project_dict(version=5, study=sweep_entry()))
     with pytest.raises(ProjectError, match="'frequency_sweep' is not part of format version 5"):
+        Project.open(tmp_path)
+
+
+
+# ---------------------------------------------------------------- display units (format 7)
+
+def test_display_units_default_and_saved(tmp_path):
+    from interface.core import DisplayUnits
+    p = Project.create(tmp_path / "p", "P")
+    assert p.display_units == DisplayUnits("mm", "MHz")
+    p.set_display_units(DisplayUnits("cm", "GHz"))
+    raw = json.loads((tmp_path / "p" / "project.json").read_text(encoding="utf-8"))
+    assert raw["display_units"] == {"length": "cm", "frequency": "GHz"}
+    assert list(raw)[:7] == ["format_version", "name", "created", "modified", "units",
+                             "display_units", "mesh"]
+    assert Project.open(tmp_path / "p").display_units == DisplayUnits("cm", "GHz")
+
+
+@pytest.mark.parametrize("units, match", [
+    ({"length": "km", "frequency": "MHz"}, "display_units.length must be one of"),
+    ({"length": "mm", "frequency": "THz"}, "display_units.frequency must be one of"),
+    ({"length": ["mm"], "frequency": "MHz"}, "display_units.length"),
+    ({"length": "mm"}, "display_units: missing.*frequency"),
+    ("mm", "display_units must be an object"),
+])
+def test_bad_display_units_are_refused(tmp_path, units, match):
+    write(tmp_path, project_dict(display_units=units))
+    with pytest.raises(ProjectError, match=match):
+        Project.open(tmp_path)
+
+
+def test_format_6_opens_in_millimetres_and_megahertz(tmp_path):
+    from interface.core import DisplayUnits
+    write(tmp_path, project_dict(version=6, study=sweep_entry()))
+    before = (tmp_path / "project.json").read_bytes()
+    p = Project.open(tmp_path)
+    assert p.migrated_from == 6 and p.display_units == DisplayUnits("mm", "MHz")
+    assert p.study == SWEEP and (tmp_path / "project.json").read_bytes() == before
+
+
+def test_format_6_with_display_units_is_refused(tmp_path):
+    data = project_dict(version=6)
+    data["display_units"] = {"length": "mm", "frequency": "MHz"}
+    write(tmp_path, data)
+    with pytest.raises(ProjectError, match="unknown field.*display_units.*format version 6"):
         Project.open(tmp_path)
