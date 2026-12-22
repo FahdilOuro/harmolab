@@ -321,7 +321,7 @@ def test_each_marker_has_its_colour(run):
                 if len(line.get_xdata()) == 2 and len(set(line.get_xdata())) == 1
                 and line.get_visible()]
     assert vertical == [to_hex(c) for c in colours[:3]]
-    assert to_hex(colours[0]) == "#d32f2f"                 # M1 in red
+    assert to_hex(colours[0]) == "#b07000"                 # M1 amber: red is the curve
 
 
 def test_smith_markers_are_listed_beside_the_chart(run):
@@ -338,4 +338,14 @@ def test_smith_markers_are_listed_beside_the_chart(run):
     right = ax.get_window_extent().x1
     assert all(b.get_window_extent().x0 > right for b in blocks)       # beside, not on it
     assert empty.height > 0.8                                            # a large chart
+
+
+def test_the_first_curve_is_red(run):
+    from matplotlib.colors import to_hex
+
+    for theme, red in (("Light", "#d32f2f"), ("Dark", "#e85a4f")):
+        assert to_hex(view3d_colours(theme)["plot_lines"][0]) == red
+    host = Host(run, "s11")
+    curve = max(host.figure._harmolab_plot.ax.get_lines(), key=lambda line: len(line.get_xdata()))
+    assert to_hex(curve.get_color()) == "#d32f2f"
 

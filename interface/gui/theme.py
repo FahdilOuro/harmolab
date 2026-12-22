@@ -69,15 +69,18 @@ LIGHT_THEME = {
     # Plots of results (polar cuts, ...), drawn in place of the 3-D view.
     "PlotBackground":      "#FFFFFF",
     "PlotGrid":            "#C9D7E5",
-    "PlotLine1":           brand.BLUE_TEXT,   # main curve
-    "PlotLine2":           "#B07000",         # amber, darkened for white (4.0:1)
-    "PlotLine3":           brand.NAVY,
+    # Curves in this order (checked with the dataviz validator): the first one
+    # red, as the user asked; the next ones for overlaid curves (other ports,
+    # imported files, X_in beside R_in).
+    "PlotLine1":           "#D32F2F",         # red, main curve
+    "PlotLine2":           brand.BLUE_TEXT,
+    "PlotLine3":           "#2F7D32",         # green
     # Markers fixed on the sweep plots (vertical lines M1, M2, ...): hues the
     # curves do not use, in this order (checked with the dataviz validator;
     # the 4th marker takes the text colour, then they repeat).
-    "PlotMarker1":         "#D32F2F",         # red
-    "PlotMarker2":         "#6B45B8",         # violet
-    "PlotMarker3":         "#2F7D32",         # green (not next to red: CVD)
+    "PlotMarker1":         "#B07000",         # amber, darkened for white
+    "PlotMarker2":         "#8340B8",         # violet
+    "PlotMarker3":         "#00897B",         # teal
 }
 
 DARK_THEME = {
@@ -121,12 +124,12 @@ DARK_THEME = {
     "View3DText":          brand.PAPER,
     "PlotBackground":      brand.NIGHT_DEEP,
     "PlotGrid":            "#42617E",
-    "PlotLine1":           brand.LAB_CYAN,
-    "PlotLine2":           brand.AMBER,
-    "PlotLine3":           brand.PAPER,
-    "PlotMarker1":         "#E85A4F",         # red, see the light theme
-    "PlotMarker2":         "#9C7FEA",         # violet
-    "PlotMarker3":         "#2FA88A",         # blue-green (a green: same as red for deutans)
+    "PlotLine1":           "#E85A4F",         # red, see the light theme
+    "PlotLine2":           brand.LAB_CYAN,
+    "PlotLine3":           "#9C7FEA",         # violet
+    "PlotMarker1":         "#C8901E",         # amber, see the light theme
+    "PlotMarker2":         "#D9579A",         # pink
+    "PlotMarker3":         "#4FA845",         # green
 }
 
 THEMES = {
