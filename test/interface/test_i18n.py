@@ -115,9 +115,9 @@ def test_window_switches_language_and_back(app, tmp_path):
     window = MainWindow()
     try:
         titles = lambda: [a.text() for a in window.menuBar().actions()]  # noqa: E731
-        assert titles() == ["&File", "&Edit", "&Simulation", "&View"]
+        assert titles() == ["&File", "&Edit", "&Simulation", "&View", "&Help"]
         window.set_language("fr")
-        assert titles() == ["&Fichier", "É&dition", "&Simulation", "&Affichage"]
+        assert titles() == ["&Fichier", "É&dition", "&Simulation", "&Affichage", "Ai&de"]
         assert window.act_add_port.text() == "&Ajouter un port…"
         assert window.dock_properties.windowTitle() == "Propriétés"
         assert window.tree_items["Studies"].text(0) == "Études"
@@ -125,7 +125,7 @@ def test_window_switches_language_and_back(app, tmp_path):
         assert QSettings().value(i18n.SETTINGS_KEY) == "fr"
         assert window.console.toPlainText().splitlines()[-1].endswith("Langue : Français.")
         window.set_language("en")
-        assert titles() == ["&File", "&Edit", "&Simulation", "&View"]
+        assert titles() == ["&File", "&Edit", "&Simulation", "&View", "&Help"]
         assert window.dock_properties.windowTitle() == "Properties"
     finally:
         window.close()

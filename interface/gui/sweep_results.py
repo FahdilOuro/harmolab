@@ -327,6 +327,7 @@ class S11View(ResultView):
     """|S11| in dB against frequency; the lines, markers and zoom of the user."""
     key: str = "s11"
     label: str = "|S11| (dB)"
+    help: str = "s11"
     kind: str = "plot"
     settings: tuple = (
         Toggle("band", "Band below the first line", True),
@@ -453,6 +454,7 @@ class InputImpedanceView(ResultView):
     each labelled with its frequency and R there."""
     key: str = "input_impedance"
     label: str = "Input impedance Z_in"
+    help: str = "input_impedance"
     kind: str = "plot"
     settings: tuple = (Toggle("points", "Points", False),)
 
@@ -574,6 +576,7 @@ class SmithChartView(ResultView):
     and the markers of the user."""
     key: str = "smith"
     label: str = "Smith chart"
+    help: str = "smith_chart"
     kind: str = "plot"
     settings: tuple = (Toggle("points", "Points", False),)
 

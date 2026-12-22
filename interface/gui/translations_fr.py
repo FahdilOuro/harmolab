@@ -476,4 +476,17 @@ FRENCH = {
         "Unités : longueurs en {length}, fréquences en {frequency}.",
     "The project stores every value in SI (metres, hertz): only the values shown and typed change.":
         "Le projet garde toutes les valeurs en SI (mètres, hertz) : seules les valeurs affichées et saisies changent.",
+    # Help (main_window.py)
+    "&Help": "Ai&de",
+    "HarmoLab &help": "&Aide de HarmoLab",
+    "Help on what is shown or selected (F1)": "Aide sur ce qui est affiché ou sélectionné (F1)",
+    "Help &contents": "Som&maire de l'aide",
+    "Reading a &Smith chart": "Lire un abaque de &Smith",
+    "Report a &problem on GitHub…": "Signaler un &problème sur GitHub…",
+    "&About HarmoLab": "À pr&opos de HarmoLab",
+    "About HarmoLab": "À propos de HarmoLab",
+    "Help on this result (F1)": "Aide sur ce résultat (F1)",
+    "Help opened in the browser: {url}": "Aide ouverte dans le navigateur : {url}",
+    "<b>HarmoLab</b> — Method of Moments and characteristic modes for antennas.<br>Solver harmolab {version}.<br><a href=\"{repository}\">{repository}</a>":
+        "<b>HarmoLab</b> — méthode des moments et modes caractéristiques pour les antennes.<br>Solveur harmolab {version}.<br><a href=\"{repository}\">{repository}</a>",
 }

@@ -16,6 +16,9 @@ This folder holds the **front end** (user interface) of HarmoLab, run with
   curves imported (CST, measurement) drawn over them; a progress bar for every run.
 - Units of the project (format 7), and the mouse on the sweep plots as in CST: zoom, horizontal
   lines, markers with *go to the minimum / maximum*, imported curves shown or hidden one by one.
+- Help: pages in English and French ([`help/en/index.md`](help/en/index.md),
+  [`help/fr/index.md`](help/fr/index.md)), among them a beginner's guide to the Smith chart,
+  opened in the browser by *Help* (F1: the page of what is shown) and the **?** of each result.
 
 The electromagnetic solver itself (MoM / RWG pipeline, characteristic modes, optimisation tools)
 lives in [`../harmolab/`](../harmolab/); the front end calls the solver and does not reimplement any of
@@ -30,6 +33,7 @@ Code layout:
 
 ```
 interface/
+├── help/            ← help pages (Markdown, read on GitHub): en/, fr/, images/
 ├── core/            ← no Qt: usable from a notebook or a test
 │   ├── mesh_model.py    read a .msh file (SurfaceMesh)
 │   ├── project.py       project.json: create, open, import a mesh, ports, study, save
@@ -43,6 +47,7 @@ interface/
     ├── results.py       the results of a run (|J|, 3-D pattern, polar cuts): tree items, settings, drawing
     ├── sweep_results.py the results of a sweep (|S11|, Z_in, Smith chart), their tooltips
     ├── plot_interaction.py  the mouse on those plots: zoom, lines, markers, right-click menu
+    ├── help.py          addresses of the help pages on GitHub (HELP_BRANCH), their topics
     ├── mesh_view.py     meshes and port glyphs as PyVista objects; standard views; colour maps
     ├── i18n.py          languages: tr(), English (default) and French
     ├── translations_fr.py   the French texts
@@ -158,9 +163,10 @@ and a tooltip). The mouse, as in CST (`gui/plot_interaction.py`):
 | double click, space bar | the whole curves again (the plot takes the keyboard when the pointer enters it) |
 | right click | add a horizontal line (on the Smith chart, a circle \|S11\| = constant); fix a marker here, or at the minimum / maximum of a curve; on a marker, move it to the minimum / maximum, edit its frequency, remove it; on a line, edit or remove it; remove every marker and line; one check box per imported file, *Add “name” to the plot*; import a curve; whole view |
 
-Nothing is drawn by default (no −10 dB line). Markers M1, M2, … each have their colour (red,
-violet, green, then the text colour; `PlotMarker1-3` of the theme, checked with the dataviz
-palette validator) and show their values in a box framed in that colour (on the Smith chart, one
+Nothing is drawn by default (no −10 dB line). The first curve is red, the next ones (other
+ports, imported files, X_in) blue and green (cyan and violet in the dark theme; `PlotLine1-3`).
+Markers M1, M2, … each have their colour (amber, violet, teal; amber, pink, green in the dark
+theme; then the text colour; `PlotMarker1-3`; both checked with the dataviz palette validator) and show their values in a box framed in that colour (on the Smith chart, one
 block per marker beside the chart: f, Z, |S11|, VSWR) and in *Properties*. The Smith chart takes
 the whole height of the figure. Lines, markers
 and the zoom belong to each plot for the session (not saved; emptied when another project is
@@ -227,6 +233,17 @@ EPS (text, colour bar and lines as vectors, the surfaces as an embedded image); 
 (dark text, for a paper), the window's, or transparent (PNG); with or without the axes, the colour
 bar and the port names. Replacing an existing file is asked first. The scene is drawn again off screen at the final size, so the image is the
 view, finer. *File > Copy image* (Ctrl+Shift+C) copies the view as on screen, for slides.
+
+**Help.** *Help > HarmoLab help* (F1) opens in the browser the page of what is shown or
+selected (the result on screen, else the mesh, a port or the study), in the language of the
+interface; the **?** button of the Result tool bar opens the page of that result; *Help >
+Help contents*, *Reading a Smith chart*, *Report a problem on GitHub…*, *About HarmoLab*.
+The pages are `help/<en|fr>/<topic>.md`, one per topic of `gui/help.py` (`TOPICS`; each
+`ResultView` names its own in `help`), read on GitHub at the branch `HELP_BRANCH`
+(`feature/interface` until the interface is merged, then `main`): they must be pushed there.
+`test/interface/test_help.py` checks that every topic has its two pages and that every link
+of a page leads to a file. The Smith chart image comes from a fresh sweep of the strip dipole
+of the examples.
 
 **Language.** *View > Language*: English (default) or Français, applied at once and remembered
 (application preference, not part of the project). The texts of the interface and of Qt's standard

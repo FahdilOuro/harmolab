@@ -17,6 +17,7 @@ pytest.importorskip("gmsh")
 
 from matplotlib.text import Text  # noqa: E402
 from PySide6.QtCore import QEventLoop  # noqa: E402
+from PySide6.QtGui import QKeySequence  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox  # noqa: E402
 
 from interface.core import (  # noqa: E402
@@ -1008,8 +1009,42 @@ def test_sweep_run_in_the_window(app, window, tmp_path):
     assert window.canvas.figure._harmolab_plot.kind == "smith"
     assert window.plot_marks("smith").lines == []          # each plot its own
 
+    # Help: F1 and the "?" of the tool bar open the page of the result shown.
+    opened = []
+    window._open_url = opened.append
+    window.act_help.trigger()
+    assert opened[-1].endswith("/interface/help/en/smith_chart.md")
+    window.result_help_button.click()
+    assert opened[-1].endswith("/interface/help/en/smith_chart.md")
+    window.show_result("s11")
+    window.result_help_button.click()
+    assert opened[-1].endswith("/interface/help/en/s11.md")
+
     window.clear_references()
     assert window.reference_curves == [] and not window.act_clear_references.isEnabled()
     # Another project: no marks, no curves.
     assert window.new_project(tmp_path / "other", "Other")
     assert window.plot_marks("s11").lines == []
+
+
+def test_help_follows_what_is_selected_and_the_language(app, window):
+    from interface.gui import i18n
+
+    opened = []
+    window._open_url = opened.append
+    assert window.act_help.shortcut() == QKeySequence("F1")
+    window.project.add_port(FEED)
+    window._after_model_change(select=("port", "feed"))
+    assert window.help_topic() == "ports"
+    window.act_help.trigger()
+    assert opened[-1] == ("https://github.com/FahdilOuro/harmolab/blob/feature/interface/"
+                          "interface/help/en/ports.md")
+    window._update_tree(select=("mesh", None))
+    assert window.help_topic() == "getting_started"
+    window.set_language("fr")
+    try:
+        assert window.open_help("smith_chart").endswith("/interface/help/fr/smith_chart.md")
+    finally:
+        window.set_language("en")
+    assert "github.com/FahdilOuro/harmolab" in window.about_text()
+

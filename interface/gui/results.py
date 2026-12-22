@@ -102,6 +102,7 @@ class ResultView:
     label: str
     settings: tuple = field(default_factory=tuple)
     kind: str = "3d"             # "3d": draw() in the 3-D view; "plot": plot() a figure
+    help: str = "index"          # its help page (a topic of interface.gui.help.TOPICS)
 
     def available(self, run) -> bool:
         """True if `run` holds this result."""
@@ -145,6 +146,7 @@ class SurfaceCurrentView(ResultView):
     """|J| per triangle, from surface_current.npy of the run (A/m, peak)."""
     key: str = "surface_current"
     label: str = "Surface current |J|"
+    help: str = "surface_current"
     settings: tuple = (
         Choice("colormap", "Colour map", COLORMAPS, DEFAULT_COLORMAP),
         Choice("scale", "Scale", SCALES, "linear"),
@@ -322,6 +324,7 @@ class FarField3DView(ResultView):
     the distance from the centre and the colour give the quantity."""
     key: str = "far_field_3d"
     label: str = "Far-field pattern (3D)"
+    help: str = "far_field"
     settings: tuple = _far_field_settings(30.0) + (
         # Viridis: saturated up to the maximum (HarmoLab's map ends near white,
         # which washes out the lobes) and without the orange of the ports.
@@ -445,6 +448,7 @@ class PolarCutsView(ResultView):
     several cuts can be drawn together (the E and H planes, ...)."""
     key: str = "polar_cuts"
     label: str = "Far-field cuts (polar)"
+    help: str = "far_field"
     kind: str = "plot"
     settings: tuple = tuple(_cut_toggle(key, label, cut != "theta=90")
                             for key, (cut, label) in CUT_SETTINGS.items()) \

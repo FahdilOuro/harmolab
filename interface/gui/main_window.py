@@ -34,9 +34,12 @@ from pathlib import Path
 
 import numpy as np
 import shiboken6
-from PySide6.QtCore import QKeyCombination, QProcess, QProcessEnvironment, QSettings, Qt, QTimer
+from PySide6.QtCore import (
+    QKeyCombination, QProcess, QProcessEnvironment, QSettings, Qt, QTimer, QUrl,
+)
 from PySide6.QtGui import (
-    QAction, QActionGroup, QFont, QImage, QKeySequence, QUndoCommand, QUndoStack,
+    QAction, QActionGroup, QDesktopServices, QFont, QImage, QKeySequence, QUndoCommand,
+    QUndoStack,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDockWidget,
@@ -64,6 +67,7 @@ from interface.gui.dialogs import (
     EXPORT_FORMATS, ExportImageDialog, PortDialog, StudyDialog, UnitsDialog, axis_label,
     default_cut, placement_warnings,
 )
+from interface.gui import help as help_pages
 from interface.gui.i18n import tr
 from interface.gui.mesh_view import (
     DEFAULT_VIEW, STANDARD_VIEWS, port_glyphs, set_standard_view, to_polydata, view_scale,
@@ -589,6 +593,22 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         for dock in (self.dock_tree, self.dock_properties, self.dock_console):
             view_menu.addAction(dock.toggleViewAction())  # show/hide each panel
+
+        # Help: pages on GitHub (interface/help/), the one of what is shown on F1.
+        help_menu = self._menu(bar, "&Help")
+        self.act_help = self._action("HarmoLab &help", lambda: self.open_help(),
+                                     QKeySequence(Qt.Key.Key_F1))
+        self._translated(self.act_help.setToolTip,
+                         lambda: tr("Help on what is shown or selected (F1)"))
+        act_contents = self._action("Help &contents",
+                                    lambda: self.open_help("index"))
+        act_smith = self._action("Reading a &Smith chart",
+                                 lambda: self.open_help("smith_chart"))
+        act_issue = self._action("Report a &problem on GitHub…",
+                                 lambda: self._open_url(help_pages.issues_url()))
+        act_about = self._action("&About HarmoLab", self.about)
+        for action in (self.act_help, act_contents, act_smith, None, act_issue, None, act_about):
+            help_menu.addSeparator() if action is None else help_menu.addAction(action)
 
         # Tool bar above the 3-D view: the standard views, fit, projection.
         self.view_toolbar = QToolBar(self)
@@ -1292,8 +1312,15 @@ class MainWindow(QMainWindow):
             return
         view, values = RESULT_VIEWS[key], self.result_settings[key]
         title = QLabel(f"<b>{html.escape(tr(view.label))}</b>")
-        title.setContentsMargins(6, 0, 10, 0)
+        title.setContentsMargins(6, 0, 4, 0)
         self.result_toolbar.addWidget(title)
+        # "?": the help page of this result (as F1 while it is shown).
+        self.result_help_button = QToolButton()
+        self.result_help_button.setText("?")
+        self.result_help_button.setToolTip(tr("Help on this result (F1)"))
+        self.result_help_button.setAutoRaise(True)
+        self.result_help_button.clicked.connect(lambda: self.open_help(view.help))
+        self.result_toolbar.addWidget(self.result_help_button)
         for setting in view.settings:
             if isinstance(setting, Toggle):
                 widget = QCheckBox(tr(setting.label))
@@ -1849,6 +1876,46 @@ class MainWindow(QMainWindow):
         if key and key[0] == RESULT:
             self._fill_properties(self._result_view_rows(key[1]))
         self._update_actions()
+
+    # ------------------------------------------------------------------ help
+
+    def help_topic(self) -> str:
+        """The help page of what is shown or selected: the result on screen,
+        else the kind of item selected in the tree."""
+        view = self._shown_view()
+        if view is not None:
+            return view.help
+        if self.project is None:
+            return "getting_started"
+        key = self._selected_key()
+        kind = key[0] if key else None
+        return {MESH: "getting_started", PORT: "ports", STUDY: "study"}.get(kind, "index")
+
+    def open_help(self, topic: str | None = None) -> str:
+        """Open the help page `topic` (that of what is shown, by default) in the
+        language of the interface, in the browser; its address."""
+        url = help_pages.help_url(topic or self.help_topic(), i18n.language())
+        self._open_url(url)
+        self.statusBar().showMessage(tr("Help opened in the browser: {url}").format(url=url), 8000)
+        return url
+
+    def _open_url(self, url: str):
+        """The browser (replaced by the tests)."""
+        QDesktopServices.openUrl(QUrl(url))
+
+    def about_text(self) -> str:
+        try:
+            from importlib.metadata import version
+            solver = version("harmolab")
+        except Exception:   # not installed: running from the source tree
+            solver = "?"
+        return tr("<b>HarmoLab</b> — Method of Moments and characteristic modes for antennas."
+                  "<br>Solver harmolab {version}.<br>"
+                  "<a href=\"{repository}\">{repository}</a>").format(
+            version=solver, repository=help_pages.REPOSITORY)
+
+    def about(self):
+        QMessageBox.about(self, tr("About HarmoLab"), self.about_text())
 
     def export_image_dialog(self) -> bool:
         if self.mesh is None:
